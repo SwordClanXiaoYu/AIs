@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 62 16" width="496" height="128" shape-rendering="crispEdges">
+  <title>AIs</title>
+  <defs>
+    <path id="star" d="M1 0h1v1h1v1H2v1H1V2H0V1h1z"/>
+    <path id="a" fill-rule="evenodd" d="M0 9V2h1V1h1V0h4v1h1v1h1v7H6V6H2v3zM2 4h4V2H2z"/>
+    <path id="i" d="M0 0h6v2H4v5h2v2H0V7h2V2H0z"/>
+    <path id="s" d="M7 2H1v1H0v3h5v1H0v2h6V8h1V5H6V4H2V3h5z"/>
+    <g id="name">
+      <use href="#a" x="23"/><use href="#i" x="33"/><use href="#s" x="41"/>
+    </g>
+  </defs>
+  <use href="#name" y="4" fill="#354366"/>
+  <use href="#a" x="23" y="3" fill="#69baff"/>
+  <use href="#i" x="33" y="3" fill="#62c997"/>
+  <use href="#s" x="41" y="3" fill="#ab8ce5"/>
+  <path fill="#858585" d="M11 6h9v6h-1.5v1.5H17V12h-3v1.5h-1.5V12H11z"/>
+  <path d="M12.5 7.5H14v3h-1.5zm4.5 0h1.5v3H17z"/>
+  <use href="#star" x="16" y="1" fill="#f78664"/>
+  <use href="#star" x="52" y="4" fill="#85d9fb"/>
+  <path fill="#9884d9" d="M5 9h1v1H5zM8 4h1v1H8zM57 11h1v1h-1z"/>
+</svg>

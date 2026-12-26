@@ -1,18 +1,31 @@
-# AIs
+<h1 align="center">
+  <img src="docs/ais.svg" width="372" alt="AIs">
+</h1>
 
-**五个智能体在工作，一条咸鱼在巡视。**
+<p align="center">
+  <strong>五个智能体在工作，一条咸鱼在巡视。</strong><br>
+  住在 Windows 任务栏上的像素桌宠，陪你看谁在写代码，谁在摸鱼。
+</p>
 
-AIs 是一组住在 Windows 任务栏上方的像素桌宠。小白龙埋头写字时，Codex 最近就有动静；把鼠标停在它身上，能看到它在用哪个模型。至于 SaltyFish，它不背 KPI，闲着偶尔翻个肚皮。
+<p align="center">
+  <a href="https://github.com/SwordClanXiaoYu/AIs/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/SwordClanXiaoYu/AIs?color=78c4ff"></a>
+  <a href="https://github.com/SwordClanXiaoYu/AIs/releases"><img alt="发布附件下载量" src="https://img.shields.io/github/downloads/SwordClanXiaoYu/AIs/total?color=72d6a0"></a>
+  <a href="#从源码构建"><img alt="Rust · Win32" src="https://img.shields.io/badge/Rust-Win32-f38d6b?logo=rust&amp;logoColor=white"></a>
+  <a href="LICENSE"><img alt="GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-ab8ce5"></a>
+</p>
 
-[下载 Windows x64 版](https://github.com/SwordClanXiaoYu/AIs/releases/latest) · [角色与操作](#角色与操作) · [从源码构建](#从源码构建) · [来源与许可](#来源与许可)
+<p align="center">
+  <a href="https://github.com/SwordClanXiaoYu/AIs/releases/latest"><strong>下载 Windows x64 版</strong></a>　·　<a href="#角色与操作">认识六只桌宠</a>　·　<a href="#从源码构建">源码构建</a>　·　<a href="#来源与许可">致谢与许可</a>
+</p>
 
-![六只桌宠陆续醒来，五只埋头写字，咸鱼自在地游，最后大家依次跳起来](docs/demo.gif)
-
-*动作演示用了加速编排。实际使用时，五只桌宠各自响应对应智能体的状态，咸鱼只管自在地游。*
+<p align="center">
+  <img src="docs/demo.gif" width="768" alt="五只桌宠陆续醒来写字，咸鱼在一旁游，最后大家依次跳起来"><br>
+  <sub>动作演示经过编排。平时五只各忙各的，SaltyFish 永远自由活动。</sub>
+</p>
 
 ## 第一次见面
 
-1. 在发布页下载 **AIs-v0.3.2-Windows-x64.zip**，解压后找到 **AIs.exe**，放到常用目录，双击就能跑。只想养桌宠的话，不用装 CC Switch 或 Zhongshu。
+1. 在[发布页](https://github.com/SwordClanXiaoYu/AIs/releases/latest)下载 名称以 `Windows-x64.zip` 结尾的压缩包，解压后找到 **AIs.exe**，放到常用目录，双击就能跑。只想养桌宠的话，不用装 CC Switch 或 Zhongshu。
 2. 在 Windows 通知区域找到 **AIs**（图标可能收在小箭头里）。点开菜单，选 **专属动作秀**，看看谁会喷火、谁在摸鱼。
 3. 勾选想留下的角色。默认开着 **智能置顶**，主屏全屏或系统进入演示模式时，桌宠会自动退到后面并暂停动画。窗口化游戏和网页视频不一定能触发避让，那时候手动切到 **不置顶** 就行。
 
