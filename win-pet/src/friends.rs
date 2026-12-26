@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Based on Obsidian Prism, Copyright (C) 2026 RMvdesi. See NOTICE and THIRD_PARTY_NOTICES.md.
+// Modified by AIs on 2026-12-26: Rust/Win32 adaptation and additional mascot support.
 //! The two local silhouettes use the atlas grid, palette indices and baseline.
 use crate::atlas_data::CHAR_HASH;
 use crate::rig::{ClipOpts, Layer, LayerPixels, Species};

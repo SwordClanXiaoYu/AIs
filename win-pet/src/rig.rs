@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Based on Obsidian Prism, Copyright (C) 2026 RMvdesi. See NOTICE and THIRD_PARTY_NOTICES.md.
+// Modified by AIs on 2026-12-26: Rust/Win32 adaptation and additional mascot support.
 //! Full lossless layer compositor, integer seam-carving squash/stretch,
 //! directional habitat rim lighting, crisp nearest-neighbor rotation, and
 //! prismatic coat shader — ported verbatim from RMvdesi/obsidian-prism (GPL-3.0).

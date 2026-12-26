@@ -1,5 +1,15 @@
 # AIs · Windows AI 桌宠
 
+## 来源与许可
+
+**ChatGPT（小龙）、Claude（Clawd）、DeepSeek（鲸鱼）、Gemini（猫咪）** 的像素图集和动作系统来自 [RMvdesi / Obsidian Prism（黑曜棱镜）](https://github.com/RMvdesi/obsidian-prism) 的 [dual-mascot-rig.js](https://github.com/RMvdesi/obsidian-prism/blob/716cf900f12f462e56bac4162a1169fc9b0d473f/dual-mascot-rig.js)。Copyright (C) 2026 RMvdesi。
+
+AIs 是独立移植版，未经上游官方背书。2026-12-26，AIs 将图集和动画逻辑适配至 Rust / Win32，新增 WorkBuddy 豆苗和 SaltyFish 小鱼，两者沿用上游表情与动作系统。感谢 0DNANCY 的像素动画基础、wp3171216237 的 Deepy 鲸鱼设计参考及其他上游贡献者。
+
+AIs 整体按 [GPL-3.0-only](LICENSE) 授权，不提供担保。保留上游 [NOTICE](NOTICE) 和 [第三方声明](THIRD_PARTY_NOTICES.md) 全文，其中列出的其他 Obsidian Prism 模块不一定包含在 AIs 中。
+
+## 使用
+
 双击 AIs.exe 启动。Windows 通知区域里有 AIs 图标，可能在折叠菜单中。左键或右键点它，即可查看状态、勾选角色、全部隐藏或归位、切换开机启动、退出。再次启动不会创建第二组桌宠。切换角色会重排当前队伍。
 
 左键点角色互动，按住拖动，松手投掷。右键喂食。按住 Shift 或 Ctrl 右键可退出。
@@ -31,7 +41,7 @@
 原生 Rust / Win32，Windows x64，需 MSVC 和 Windows SDK，无第三方 Cargo 依赖。在 win-pet 目录执行 cargo test --offline 和 cargo build --release --offline。发布文件来自 target/release/AIs.exe，退出桌宠后可复制到根目录替换 AIs.exe。集成测试需先退出应用，并在有 CC Switch 的桌面环境执行 cargo test --offline -- --include-ignored --test-threads=1。
 
 
-沿用 GPL-3.0-only。基础四角色、图集和动作来自 RMvdesi/obsidian-prism 的 dual-mascot-rig.js。新增角色在 friends.rs，检测在 detector.rs，托盘在 tray.rs。
+
 
 ## 0.3.0 · 悬停信息卡与中书派单
 

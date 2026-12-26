@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Based on Obsidian Prism, Copyright (C) 2026 RMvdesi. See NOTICE and THIRD_PARTY_NOTICES.md.
+// Modified by AIs on 2026-12-26: Rust/Win32 adaptation and additional mascot support.
 //! Full dual-mascot-rig.js animation state machine, 60Hz ballistic physics,
 //! integer squash/stretch sequences, encounters, stacking (no clipping),
 //! camp handoff, daily/egg/duet theater, and 3-min smart auto-return.

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Based on Obsidian Prism, Copyright (C) 2026 RMvdesi. See NOTICE and THIRD_PARTY_NOTICES.md.
+// Modified by AIs on 2026-12-26: Rust/Win32 adaptation and additional mascot support.
 // AUTO-GENERATED from RMvdesi/obsidian-prism/dual-mascot-rig.js (GPL-3.0).
 // Full lossless part atlas, props, procedural fire, symbols, habitats, and POSE_DSL.
 
