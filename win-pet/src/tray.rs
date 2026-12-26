@@ -230,6 +230,7 @@ pub unsafe fn menu(owner: Hwnd, mask: u8, mode: u32, snap: detector::AiSnapshot)
     item(0x800, 0, "");
     item(if startup() { 8 } else { 0 }, 9, "开机自动启动");
     item(0x800, 0, "");
+    item(0, 15, "关于 AIs 与开源许可");
     item(0, 10, "退出桌宠");
     let mut pt = Point::default();
     GetCursorPos(&mut pt);
@@ -238,4 +239,20 @@ pub unsafe fn menu(owner: Hwnd, mask: u8, mode: u32, snap: detector::AiSnapshot)
     PostMessageW(owner, 0, 0, 0);
     DestroyMenu(menu);
     id
+}
+
+pub unsafe fn about() {
+    let text = concat!(
+        "AIs  v", env!("CARGO_PKG_VERSION"), "   ·   Windows 像素桌宠\n",
+        "项目与源码   https://github.com/SwordClanXiaoYu/AIs\n\n",
+        "四只初始角色、像素图集与动作系统\n",
+        "Obsidian Prism  © 2026 RMvdesi\n",
+        "https://github.com/RMvdesi/obsidian-prism\n",
+        "感谢 0DNANCY、wp3171216237 及其他上游贡献者。\n\n",
+        "2026-12-26 独立移植至 Rust / Win32，新增豆苗和咸鱼。\n",
+        "本项目未经上游官方背书。图标使用 Gemini 生成。\n",
+        "依据 GPL-3.0-only 可修改、再分发，不提供担保。\n",
+        "详见随附 LICENSE、NOTICE 和 THIRD_PARTY_NOTICES.md。"
+    );
+    MessageBoxW(null_mut(), wide(text).as_ptr(), wide("关于 AIs").as_ptr(), 0x40040);
 }

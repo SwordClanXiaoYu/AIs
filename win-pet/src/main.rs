@@ -1016,6 +1016,7 @@ fn main() {
                     }
                 }
                 14 => (*APP).world.showcase(),
+                15 => tray::about(),
                 9 => tray::toggle_startup(),
                 10 => break,
                 _ => {}
