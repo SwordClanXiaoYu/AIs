@@ -1,0 +1,7 @@
+/hist/
+*.exe
+**/target/
+.env*
+*.db*
+*.log
+*.pdb
