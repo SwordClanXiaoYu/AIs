@@ -3,8 +3,8 @@
 </h1>
 
 <p align="center">
-  <strong>五个智能体在工作，一条咸鱼在巡视。</strong><br>
-  住在 Windows 任务栏上的像素桌宠，陪你看谁在写代码，谁在摸鱼。
+  <strong>看，这里有五个智能体在工作，还有一条咸鱼在巡视。</strong><br>
+  他们是住在 Windows 任务栏上的像素桌宠，陪你看谁在写代码，谁在摸鱼。
 </p>
 
 <p align="center">
@@ -25,9 +25,8 @@
 
 ## 第一次见面
 
-1. 在[发布页](https://github.com/SwordClanXiaoYu/AIs/releases/latest)下载 名称以 `Windows-x64.zip` 结尾的压缩包，解压后找到 **AIs.exe**，放到常用目录，双击就能跑。只想养桌宠的话，不用装 CC Switch 或 Zhongshu。
-2. 在 Windows 通知区域找到 **AIs**（图标可能收在小箭头里）。点开菜单，选 **专属动作秀**，看看谁会喷火、谁在摸鱼。
-3. 勾选想留下的角色。默认开着 **智能置顶**，主屏全屏或系统进入演示模式时，桌宠会自动退到后面并暂停动画。窗口化游戏和网页视频不一定能触发避让，那时候手动切到 **不置顶** 就行。
+1. 在[发布页](https://github.com/SwordClanXiaoYu/AIs/releases/latest)下载 名称以 `Windows-x64.zip` 结尾的压缩包，解压后，你可以找到 **AIs.exe**，双击即可运行。小可爱们可以联动 CC Switch 监视智能体的工作状态，表现出不同的动画状态，还可以联动 Zhongshu 工具，用动画的形式展现智能体间任务协同工作。
+2. 右键图标，你可以勾选想留下的角色。默认开着 **智能置顶**，主屏全屏或系统进入演示模式时，桌宠会自动退到后面并暂停动画。窗口化游戏和网页视频不一定能触发避让，那时候手动切到 **不置顶** 就行。
 
 ## 角色与操作
 
@@ -94,7 +93,7 @@ cargo build --release --locked --offline
 - **早期原型**：FisH 在 **Antigravity** 里配合 **Gemini Helium** 试过网页、Tauri 和原生 Windows 三种做法。
 - **后续开发**：由 **OpenAI Codex** 协助完成，把性能对比、Rust / Win32 调优、豆苗和咸鱼的像素绘制、托盘交互、信息卡、派单动画、测试和发布一路做完。
 
-图标由 FisH 使用 Gemini 生成。托盘菜单中的「关于 AIs 与开源许可」也提供项目和上游信息。
+图标由 FisH 使用 Gemini 绘制。托盘菜单中的「关于 AIs 与开源许可」也提供项目和上游信息。
 
 ## 来源与许可
 
