@@ -62,14 +62,26 @@ impl SqliteApi {
                 }
             };
             Some(Self {
-                open_v2: std::mem::transmute(sym(b"sqlite3_open_v2\0")?),
-                close_v2: std::mem::transmute(sym(b"sqlite3_close_v2\0")?),
-                prepare_v2: std::mem::transmute(sym(b"sqlite3_prepare_v2\0")?),
-                step: std::mem::transmute(sym(b"sqlite3_step\0")?),
-                finalize: std::mem::transmute(sym(b"sqlite3_finalize\0")?),
-                col_text: std::mem::transmute(sym(b"sqlite3_column_text\0")?),
-                col_int64: std::mem::transmute(sym(b"sqlite3_column_int64\0")?),
-                busy_timeout: std::mem::transmute(sym(b"sqlite3_busy_timeout\0")?),
+                open_v2: std::mem::transmute::<*mut c_void, FnOpenV2>(sym(b"sqlite3_open_v2\0")?),
+                close_v2: std::mem::transmute::<*mut c_void, FnCloseV2>(sym(
+                    b"sqlite3_close_v2\0",
+                )?),
+                prepare_v2: std::mem::transmute::<*mut c_void, FnPrepareV2>(sym(
+                    b"sqlite3_prepare_v2\0",
+                )?),
+                step: std::mem::transmute::<*mut c_void, FnStep>(sym(b"sqlite3_step\0")?),
+                finalize: std::mem::transmute::<*mut c_void, FnFinalize>(sym(
+                    b"sqlite3_finalize\0",
+                )?),
+                col_text: std::mem::transmute::<*mut c_void, FnColText>(sym(
+                    b"sqlite3_column_text\0",
+                )?),
+                col_int64: std::mem::transmute::<*mut c_void, FnColInt64>(sym(
+                    b"sqlite3_column_int64\0",
+                )?),
+                busy_timeout: std::mem::transmute::<*mut c_void, FnBusyTimeout>(sym(
+                    b"sqlite3_busy_timeout\0",
+                )?),
             })
         }
     }

@@ -34,8 +34,10 @@ fn describe(w: &World, id: usize) -> String {
     use detector::Activity::*;
     let idx = w.mascots[id].species as usize;
     if idx == 5 {
-        return "SaltyFish  ·  陪伴中\n今日计划   巡视、翻肚皮、吹泡泡\n右键喂食，拖动我去找伙伴。"
-            .into();
+        return format!(
+            "SaltyFish  ·  {}\n今日计划   巡视、翻肚皮、吹泡泡\n左键点装饰品，把食物拖给我。",
+            w.idle_caption(id)
+        );
     }
     let name = [
         "Claude  /  Claude Code",
@@ -50,7 +52,7 @@ fn describe(w: &World, id: usize) -> String {
         Some((2, _)) => "中书已收到结果".into(),
         Some((_, _)) => "派单结果待核查".into(),
         None => match snap.status[idx] {
-            Idle => "暂无活动",
+            Idle => w.idle_caption(id),
             Recent => "近期活跃",
             Error => "请求异常",
         }
@@ -102,14 +104,15 @@ impl Card {
         );
         let text = wide("AI");
         let tool = Tool {
-            size: (size_of::<Tool>()-size_of::<usize>()) as u32,
+            size: (size_of::<Tool>() - size_of::<usize>()) as u32,
             flags: 0x20 | 0x80 | 0x100,
             hwnd: owner,
             id: 1,
             text: text.as_ptr(),
             ..Default::default()
         };
-        let added=SendMessageW(h, 0x432, 0, &tool as *const _ as isize);debug_assert_ne!(added,0);
+        let added = SendMessageW(h, 0x432, 0, &tool as *const _ as isize);
+        debug_assert_ne!(added, 0);
         SendMessageW(h, 0x418, 0, 420);
         SendMessageW(h, 0x414, 0, 255);
         Self {
@@ -131,7 +134,11 @@ impl Card {
     }
     pub unsafe fn update(&mut self, state: &AppState) {
         let mut pt = Point::default();
-        if state.dragging_id.is_some() || GetCursorPos(&mut pt) == 0 {
+        if state.click_through
+            || state.props.drag.is_some()
+            || state.dragging_id.is_some()
+            || GetCursorPos(&mut pt) == 0
+        {
             return self.hide();
         }
         let Some(id) = find_mascot_by_hwnd(state, WindowFromPoint(pt)) else {

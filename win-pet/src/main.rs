@@ -1,9 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[rustfmt::skip]
 mod atlas_data;
 mod card;
 mod detector;
 mod friends;
+mod leisure;
+mod passthrough;
+mod props;
 mod rig;
 mod tray;
 mod world;
@@ -215,6 +219,7 @@ extern "system" {
     fn IsWindowVisible(hwnd: Hwnd) -> i32;
     fn SetWindowPos(hwnd: Hwnd, after: Hwnd, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32;
     fn GetWindowLongW(hwnd: Hwnd, index: i32) -> i32;
+    fn GetAsyncKeyState(key: i32) -> i16;
     fn GetCursorPos(lp_point: *mut Point) -> Bool;
     fn UpdateLayeredWindow(
         h_wnd: Hwnd,
@@ -400,9 +405,12 @@ struct AppState {
     pending: u32,
     topmost: bool,
     mode: u32,
+    click_through: bool,
     world: World,
     surfaces: Vec<LayeredSurface>,
+    props: props::Shelf,
     hab_surface: LayeredSurface,
+    depth: [i32; 6],
     hab_initialized: bool,
     last_frame_at: Instant,
     tick_accum_ms: f32,
@@ -455,6 +463,30 @@ unsafe fn find_mascot_by_hwnd(state: &AppState, hwnd: Hwnd) -> Option<usize> {
 unsafe fn sync_all_windows(state: &mut AppState) {
     let hab_was_dirty = state.world.hab_dirty || !state.hab_initialized;
     state.world.update_render_buffers();
+    // Only reorder our own companion windows; never change the user's topmost mode.
+    let depth = std::array::from_fn(|i| {
+        if i < state.world.mascots.len() {
+            state.world.depth(i)
+        } else {
+            0
+        }
+    });
+    if depth != state.depth {
+        let mut order: Vec<_> = (0..state.world.mascots.len()).collect();
+        order.sort_by_key(|&i| std::cmp::Reverse(depth[i]));
+        for pair in order.windows(2) {
+            SetWindowPos(
+                state.surfaces[pair[1]].hwnd,
+                state.surfaces[pair[0]].hwnd,
+                0,
+                0,
+                0,
+                0,
+                0x13,
+            );
+        }
+        state.depth = depth;
+    }
 
     let mut screen_dc: Hdc = null_mut();
     let get_dc = |dc: &mut Hdc| -> Hdc {
@@ -543,10 +575,11 @@ unsafe fn update_drag_from_cursor(state: &mut AppState) {
 // arrange reapplies this after showing hidden surfaces.
 // Do not hold references to AppState across synchronous window messages.
 unsafe fn set_layer(top: bool) -> bool {
-    let windows: Vec<_> = (&(*APP).surfaces)
+    let windows: Vec<_> = (*APP)
+        .surfaces
         .iter()
         .map(|s| s.hwnd)
-        .chain(std::iter::once((*APP).hab_surface.hwnd))
+        .chain([(*APP).hab_surface.hwnd, (*APP).props.surface.hwnd])
         .collect();
     let after = if top { -1isize } else { 1isize } as Hwnd; // HWND_TOPMOST / HWND_BOTTOM
     let mut ok = true;
@@ -576,9 +609,11 @@ unsafe fn set_layer(top: bool) -> bool {
         }
         ok &= matches;
     }
+    (*APP).depth = [i32::MIN; 6];
     ok
 }
 unsafe fn arrange(mask: u8) {
+    props::close();
     let state = &mut *APP;
     let w = &state.world;
     let mut world = World::new(
@@ -590,6 +625,7 @@ unsafe fn arrange(mask: u8) {
         local_hour_now(),
     );
     world.select(mask);
+    world.roam = tray::read_option("Roam", 0).min(2);
     world.jobs = state.world.jobs;
     state.world = world;
     state.mask = mask;
@@ -608,6 +644,7 @@ unsafe fn arrange(mask: u8) {
     }
 }
 unsafe fn tick_frame(state: &mut AppState) {
+    props::tick(state);
     let now = Instant::now();
     let dt_ms = (now - state.last_frame_at).as_secs_f32() * 1000.0;
     state.last_frame_at = now;
@@ -625,7 +662,7 @@ unsafe fn tick_frame(state: &mut AppState) {
     state.world.step_physics_60hz(dt_ms);
 
     // 10Hz sprite animation tick (400ms when dozing for ~0% idle CPU)
-    let target_tick = if state.world.dozing && !state.world.streaming {
+    let target_tick = if state.world.all_sleeping() {
         400.0
     } else {
         100.0
@@ -672,12 +709,41 @@ unsafe extern "system" fn wnd_proc(
     }
     if msg == tray::CALLBACK && matches!(l_param as u32, WM_LBUTTONUP | WM_RBUTTONUP) {
         let snap = (*APP).ai_shared.lock().map(|g| *g).unwrap_or_default();
-        (*APP).pending = tray::menu(hwnd, (*APP).mask, (*APP).mode, snap);
+        (*APP).pending = tray::menu(
+            hwnd,
+            tray::MenuState {
+                mask: (*APP).mask,
+                mode: (*APP).mode,
+                roam: (*APP).world.roam,
+                click_through: (*APP).click_through,
+                can_join: (*APP).world.can_join_nap(),
+                nearby: (*APP).world.neighbouring_count(),
+                snap,
+            },
+        );
         return 0;
     }
     if msg != 0 && msg == (*APP).tray.restart {
         (*APP).tray.add();
         return 0;
+    }
+    // Do not dispatch stale input messages queued before the style change.
+    // The tray owner remains interactive, including Explorer restarts.
+    if (*APP).click_through {
+        match msg {
+            WM_NCHITTEST => return HTTRANSPARENT,
+            WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_RBUTTONUP => return 0,
+            _ => {}
+        }
+    }
+    if hwnd == (*APP).hab_surface.hwnd && msg == WM_LBUTTONDOWN {
+        props::toggle();
+        return 0;
+    }
+    if hwnd == (*APP).props.surface.hwnd {
+        if let Some(result) = props::handle(hwnd, msg, l_param) {
+            return result;
+        }
     }
     let state = &mut *APP;
     match msg {
@@ -693,6 +759,16 @@ unsafe extern "system" fn wnd_proc(
                     return HTCLIENT;
                 }
             }
+            if hwnd == state.hab_surface.hwnd {
+                let mut pt = Point {
+                    x: l_param as i16 as i32,
+                    y: (l_param >> 16) as i16 as i32,
+                };
+                ScreenToClient(hwnd, &mut pt);
+                if state.hab_surface.alpha_at(pt.x, pt.y) > 20 {
+                    return HTCLIENT;
+                }
+            }
             HTTRANSPARENT
         }
         WM_LBUTTONDOWN => {
@@ -704,12 +780,12 @@ unsafe extern "system" fn wnd_proc(
                 state.drag_start_pt = pt;
                 state.drag_last_pt = pt;
                 state.drag_last_at = Instant::now();
-                state.drag_start_cx = state.world.mascots[id].cx;
+                state.drag_start_cx = state.world.displayed_cx(id);
                 state.drag_start_y = state.world.mascots[id].y;
                 state.drag_vx = 0.0;
                 state.drag_vy = 0.0;
-                state.world.mascots[id].woke_on_down = state.world.dozing;
-                state.world.mark_activity();
+                state.world.mascots[id].woke_on_down = state.world.sleeping(id);
+                state.world.defer_theater();
                 SetCapture(hwnd);
             }
             0
@@ -732,16 +808,11 @@ unsafe extern "system" fn wnd_proc(
             }
             0
         }
-        // Right-click feeds donut (matches original!); Shift+Right-click or Ctrl+Right-click exits!
-        WM_RBUTTONUP => {
-            if let Some(id) = find_mascot_by_hwnd(state, hwnd) {
-                if (w_param & (MK_SHIFT | MK_CONTROL)) != 0 {
-                    PostQuitMessage(0);
-                } else {
-                    state.world.feed_actor(id, false);
-                    sync_all_windows(state);
-                }
-            }
+        WM_RBUTTONUP
+            if w_param & (MK_SHIFT | MK_CONTROL) != 0
+                && find_mascot_by_hwnd(state, hwnd).is_some() =>
+        {
+            PostQuitMessage(0);
             0
         }
         WM_DESTROY => {
@@ -818,7 +889,13 @@ fn fullscreen_bounds() {
 fn main() {
     unsafe {
         // Raise Windows timer resolution to 1ms so 60Hz ticks don't jitter (15ms/31ms)
-        if !tray::first() {
+        let first = tray::first();
+        #[cfg(test)]
+        assert!(
+            first,
+            "Close the running AIs instance before the native test"
+        );
+        if !first {
             return;
         }
         timeBeginPeriod(1);
@@ -857,12 +934,12 @@ fn main() {
             cb_cls_extra: 0,
             cb_wnd_extra: 0,
             h_instance: h_inst,
-            h_icon: tray::LoadIconW(h_inst,101 as *const u16),
+            h_icon: tray::LoadIconW(h_inst, 101 as *const u16),
             h_cursor: LoadCursorW(null_mut(), IDC_HAND),
             hbr_background: null_mut(),
             lpsz_menu_name: null(),
             lpsz_class_name: class_name.as_ptr(),
-            h_icon_sm: tray::LoadIconW(h_inst,101 as *const u16),
+            h_icon_sm: tray::LoadIconW(h_inst, 101 as *const u16),
         };
         RegisterClassExW(&wc);
 
@@ -872,6 +949,7 @@ fn main() {
         let hw = world.hab_w_px();
         let hh = world.hab_h_px();
 
+        let click_through = tray::read_option("ClickThrough", 0) == 1;
         let hab_title = wide("AIs Habitat");
         let hab_surface = LayeredSurface::new(
             class_name.as_ptr(),
@@ -879,7 +957,7 @@ fn main() {
             h_inst,
             hw,
             hh,
-            true,
+            click_through,
         );
 
         let mut surfaces = Vec::with_capacity(6);
@@ -891,7 +969,7 @@ fn main() {
                 h_inst,
                 cw,
                 ch,
-                false,
+                click_through,
             ));
         }
 
@@ -910,7 +988,10 @@ fn main() {
             null_mut(),
         );
         let tray = tray::Tray::new(owner);
-        if !tray.add() {
+        let registered = tray.add();
+        #[cfg(test)]
+        assert!(registered, "Tray registration failed");
+        if !registered {
             tray::warn("无法创建托盘图标，请在资源管理器就绪后重试。");
             return;
         }
@@ -920,9 +1001,12 @@ fn main() {
             pending: 0,
             mode: tray::read_option("LayerMode", 0).min(2),
             topmost: false,
+            click_through,
             world,
             surfaces,
+            props: props::Shelf::new(class_name.as_ptr(), h_inst, px, click_through),
             hab_surface,
+            depth: [0; 6],
             hab_initialized: false,
             last_frame_at: Instant::now(),
             tick_accum_ms: 0.0,
@@ -945,6 +1029,7 @@ fn main() {
 
         #[cfg(test)]
         {
+            assert!(passthrough::set(false, &mut card));
             assert!(!card.hwnd_for_test().is_null());
             card.show_at(Point { x: 300, y: 300 }, 1920);
             assert_ne!(IsWindowVisible(card.hwnd_for_test()), 0);
@@ -959,13 +1044,25 @@ fn main() {
                     }
                     assert_eq!((*APP).mask, mask);
                 }
-                for (i, surface) in (&(*APP).surfaces).iter().enumerate() {
+                for (i, surface) in (*APP).surfaces.iter().enumerate() {
                     assert_eq!(
                         IsWindowVisible(surface.hwnd) != 0,
                         i < (mask.count_ones() as usize)
                     );
                 }
             }
+            assert!((*APP).world.sleep_group(5, true));
+            (*APP).world.now_ms += 43000.;
+            (*APP).world.step_physics_60hz(16.);
+            sync_all_windows(&mut *APP);
+            assert!((*APP).depth.contains(&2));
+            assert!(set_layer(true));
+            assert!(set_layer(false));
+            arrange(63);
+            sync_all_windows(&mut *APP);
+            props::exercise();
+            props::exercise_stacks();
+            passthrough::exercise(&mut card);
             assert_eq!(wnd_proc(owner, 0x806e, 4, 1), 1);
             assert_eq!(wnd_proc(owner, 0x806e, 9, 1), 0);
             assert_eq!((&(*APP).world.jobs)[4].unwrap().0, 1);
@@ -1015,6 +1112,33 @@ fn main() {
                         tray::warn("图层切换失败。");
                     }
                 }
+                16..=18 => {
+                    let range = command - 16;
+                    (*APP).world.roam = range;
+                    if !tray::save_option("Roam", range) {
+                        tray::warn("活动范围仅本次有效。");
+                    }
+                }
+                19 => (*APP).world.leisure_show(),
+                20..=23 => {
+                    (*APP).world.request_pair((command - 20) as usize);
+                }
+                31..=32 => {
+                    (*APP).world.relay((command - 28) as usize, true);
+                }
+                24..=30 => {
+                    (*APP).world.sleep_group((command - 24) as usize, true);
+                }
+                33 => {
+                    let enabled = !(*APP).click_through;
+                    if passthrough::set(enabled, &mut card) {
+                        if !tray::save_option("ClickThrough", enabled as u32) {
+                            tray::warn("防遮挡模式仅本次有效。");
+                        }
+                    } else {
+                        tray::warn("防遮挡模式切换失败，已尝试恢复原设置。");
+                    }
+                }
                 14 => (*APP).world.showcase(),
                 15 => tray::about(),
                 9 => tray::toggle_startup(),
@@ -1029,7 +1153,10 @@ fn main() {
                 }
             }
             if (*APP).mask == 0
-                || ((*APP).mode == 0 && !(*APP).topmost && (*APP).dragging_id.is_none())
+                || ((*APP).mode == 0
+                    && !(*APP).topmost
+                    && (*APP).dragging_id.is_none()
+                    && (*APP).props.drag.is_none())
             {
                 card.hide();
                 MsgWaitForMultipleObjectsEx(0, null(), 400, 0x04ff, 4);
@@ -1038,12 +1165,21 @@ fn main() {
             // Full refresh for direct manipulation. Input wakes idle waits immediately.
             let state = &*APP;
             let actors = &state.world.mascots;
-            if state.dragging_id.is_some() || actors.iter().any(|m| m.ballistic) {
+            if state.props.drag.is_some()
+                || state.dragging_id.is_some()
+                || actors.iter().any(|m| m.ballistic)
+            {
                 if DwmFlush() < 0 {
                     thread::sleep(Duration::from_millis(8));
                 }
             } else {
-                let walking = actors.iter().any(|m| m.override_pose == Some("walk"));
+                let walking = state.world.moving_to_bed()
+                    || actors.iter().any(|m| {
+                        matches!(
+                            m.override_pose,
+                            Some("walk" | "hand" | "hammer" | "pancake")
+                        )
+                    });
                 let interval: u32 = if walking { 16 } else { 33 };
                 let remaining =
                     interval.saturating_sub(state.last_frame_at.elapsed().as_millis() as u32);
@@ -1054,6 +1190,7 @@ fn main() {
                     continue;
                 }
             }
+            props::release_outside();
             tick_frame(&mut *APP);
             card.update(&*APP);
         }
@@ -1062,6 +1199,7 @@ fn main() {
         for s in &(*APP).surfaces {
             s.cleanup();
         }
+        (*APP).props.surface.cleanup();
         (*APP).hab_surface.cleanup();
         let _ = Box::from_raw(APP);
         APP = null_mut();
@@ -1093,8 +1231,10 @@ fn every_selection_renders() {
         let mut w = World::new(0, 0, 1920, 1080, 3, 12);
         w.select(mask);
         assert_eq!(w.mascots.len(), mask.count_ones() as usize);
-        let mut snap = AiSnapshot::default();
-        snap.status = [Error, Recent, Recent, Idle, Recent, Idle];
+        let mut snap = AiSnapshot {
+            status: [Error, Recent, Recent, Idle, Recent, Idle],
+            ..AiSnapshot::default()
+        };
         for step in 0..90 {
             if step == 16 {
                 snap.status = [Idle; 6];

@@ -23,12 +23,60 @@ pub const HAB_GRID_W: i32 = 24;
 pub const HAB_GRID_H: i32 = 22;
 
 const RIM_PALS: [(&str, [[u8; 3]; 4]); 6] = [
-    ("default", [[164, 208, 255], [155, 114, 203], [37, 99, 235], [124, 58, 237]]),
-    ("warm", [[255, 220, 176], [240, 163, 126], [194, 89, 52], [217, 119, 6]]),
-    ("cobalt", [[148, 228, 255], [66, 133, 244], [29, 78, 216], [2, 132, 199]]),
-    ("iris", [[221, 214, 254], [165, 138, 248], [91, 33, 182], [139, 92, 246]]),
-    ("amber", [[253, 230, 138], [242, 184, 75], [180, 83, 9], [245, 158, 11]]),
-    ("mono", [[236, 242, 248], [148, 163, 184], [51, 65, 85], [100, 116, 139]]),
+    (
+        "default",
+        [
+            [164, 208, 255],
+            [155, 114, 203],
+            [37, 99, 235],
+            [124, 58, 237],
+        ],
+    ),
+    (
+        "warm",
+        [
+            [255, 220, 176],
+            [240, 163, 126],
+            [194, 89, 52],
+            [217, 119, 6],
+        ],
+    ),
+    (
+        "cobalt",
+        [
+            [148, 228, 255],
+            [66, 133, 244],
+            [29, 78, 216],
+            [2, 132, 199],
+        ],
+    ),
+    (
+        "iris",
+        [
+            [221, 214, 254],
+            [165, 138, 248],
+            [91, 33, 182],
+            [139, 92, 246],
+        ],
+    ),
+    (
+        "amber",
+        [
+            [253, 230, 138],
+            [242, 184, 75],
+            [180, 83, 9],
+            [245, 158, 11],
+        ],
+    ),
+    (
+        "mono",
+        [
+            [236, 242, 248],
+            [148, 163, 184],
+            [51, 65, 85],
+            [100, 116, 139],
+        ],
+    ),
 ];
 
 pub const CHROMA_RGB: [[u8; 3]; 5] = [
@@ -46,17 +94,17 @@ impl Species {
             Species::Cat => "gemini",
             Species::Dragon => "gpt",
             Species::Whale => "deepseek",
-            Species::Buddy => "workbuddy", Species::Fish => "fish",
+            Species::Buddy => "workbuddy",
+            Species::Fish => "fish",
         }
     }
 
-    /// Logical stack step at base PX=3 (anti-clipping values tuned by FisH).
+    /// Approximate crown before the first frame. Rendered stacks use actual silhouettes.
     pub fn mount_step_logical(self) -> f32 {
         match self {
-            Species::Whale => 26.0, Species::Buddy => 36.0, Species::Fish => 30.0,
-            Species::Cat => 30.0,
-            Species::Dragon => 28.0,
-            Species::Clawd => 28.0,
+            Species::Whale | Species::Fish => 21.0,
+            Species::Buddy => 33.0,
+            Species::Cat | Species::Dragon | Species::Clawd => 24.0,
         }
     }
 
@@ -129,7 +177,7 @@ pub enum PartVal {
     Frame(u16, i32, i32), // frame id + (dx, dy)
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct ClipOpts<'a> {
     pub clip_tick: i64,
     pub sym: Option<&'static str>,
@@ -142,24 +190,6 @@ pub struct ClipOpts<'a> {
     pub eye_scan: i32,
     pub no_shadow: bool,
     pub dir_left: bool,
-}
-
-impl<'a> Default for ClipOpts<'a> {
-    fn default() -> Self {
-        Self {
-            clip_tick: 0,
-            sym: None,
-            blink_stage: None,
-            breath: false,
-            ear_twitch: None,
-            claw_snap: None,
-            clip_param: None,
-            reduced: false,
-            eye_scan: 0,
-            no_shadow: false,
-            dir_left: false,
-        }
-    }
 }
 
 struct PoseSlots {
@@ -325,7 +355,11 @@ fn pick_plant_stage(is_feline: bool, lt: i64) -> &'static str {
     } else if lt < 23 {
         "p4"
     } else if is_feline {
-        if lt < 27 { "wilt1" } else { "wilt2" }
+        if lt < 27 {
+            "wilt1"
+        } else {
+            "wilt2"
+        }
     } else if lt < 27 {
         "wilt1"
     } else if lt < 31 {
@@ -364,12 +398,21 @@ pub fn build_clip_layers(
         let first = lt < 10;
         let mut next = opts;
         next.clip_tick = if first { lt } else { lt - 10 };
-        return build_clip_layers(species, if first { "yawn" } else { "stretch" }, tick_idx, next);
+        return build_clip_layers(
+            species,
+            if first { "yawn" } else { "stretch" },
+            tick_idx,
+            next,
+        );
     }
 
     // The new companions share the original action, prop and symbol timelines.
-    let friend = matches!(species,Species::Fish|Species::Buddy).then_some(species);
-    let species = match species {Species::Fish=>Species::Whale,Species::Buddy=>Species::Clawd,_=>species};
+    let friend = matches!(species, Species::Fish | Species::Buddy).then_some(species);
+    let species = match species {
+        Species::Fish => Species::Whale,
+        Species::Buddy => Species::Clawd,
+        _ => species,
+    };
     let is_cat = species == Species::Cat;
     let is_dragon = species == Species::Dragon;
     let is_whale = species == Species::Whale;
@@ -448,17 +491,21 @@ pub fn build_clip_layers(
             slots.paws = PartVal::Name("tuck");
         }
         slots.eyes = PartVal::Name("loafShut");
-        slots.tail = PartVal::Name(if pose_key == "sleep" || is_whale {
-            "loaf"
-        } else if (tick_idx / 4) % 2 == 1 {
-            "loaf"
-        } else {
-            "curl"
-        });
+        slots.tail = PartVal::Name(
+            if pose_key == "sleep" || is_whale || (tick_idx / 4) % 2 == 1 {
+                "loaf"
+            } else {
+                "curl"
+            },
+        );
     };
 
     match pose_key {
         "idle" => {}
+        "nuzzle" => {
+            s.eyes = PartVal::Name("happy");
+            s.shadow = PartVal::None;
+        }
         "squash" => {
             s.shadow = PartVal::Name("w14");
             s.body = PartVal::Name("squash");
@@ -499,7 +546,7 @@ pub fn build_clip_layers(
             let b = ((tick_idx / 2) % 4) as usize;
             if is_whale {
                 s.legs = PartVal::None;
-                if b % 2 == 0 {
+                if b.is_multiple_of(2) {
                     s.sink = -1;
                 }
                 s.body = PartVal::Name(if opts.dir_left { "turnL" } else { "turnR" });
@@ -507,14 +554,14 @@ pub fn build_clip_layers(
                 s.tail = PartVal::Name(if b < 2 { "puff" } else { "sway" });
             } else {
                 s.legs = PartVal::Name(["walkA", "stand", "walkB", "stand"][b]);
-                if b % 2 == 0 {
+                if b.is_multiple_of(2) {
                     s.sink = 1;
                 }
                 if is_cat {
                     s.tail = PartVal::Name(if b < 2 { "up" } else { "sway" });
                 } else if is_dragon {
                     s.body = PartVal::Name(if opts.dir_left { "turnL" } else { "turnR" });
-                    s.paws = PartVal::Name(if b % 2 == 0 { "cheer" } else { "none" });
+                    s.paws = PartVal::Name(if b.is_multiple_of(2) { "cheer" } else { "none" });
                     s.tail = PartVal::Name(if b < 2 { "up" } else { "sway" });
                 } else {
                     s.body = PartVal::Name(if opts.dir_left { "turnL" } else { "turnR" });
@@ -526,7 +573,11 @@ pub fn build_clip_layers(
             if is_feline {
                 s.ears = PartVal::Name("nod");
                 s.body = PartVal::Name(if lt < 8 { "squash" } else { "stand" });
-                s.eyes = PartVal::Name(if (16..=24).contains(&lt) { "happy" } else { "open" });
+                s.eyes = PartVal::Name(if (16..=24).contains(&lt) {
+                    "happy"
+                } else {
+                    "open"
+                });
                 s.prop1 = PartVal::Name(pick_plant_stage(true, lt));
                 s.prop2 = if (17..21).contains(&lt) {
                     PartVal::Name("d1")
@@ -575,13 +626,21 @@ pub fn build_clip_layers(
             s.prop1 = PartVal::Name(if rest {
                 "bfRest"
             } else if lp {
-                if clip_mod != 0 { "bfLeftUp" } else { "bfLeftDn" }
+                if clip_mod != 0 {
+                    "bfLeftUp"
+                } else {
+                    "bfLeftDn"
+                }
             } else if clip_mod != 0 {
                 "bfUp"
             } else {
                 "bfDn"
             });
-            s.extra_sym = if rest { PartVal::Name("spark") } else { sym_val };
+            s.extra_sym = if rest {
+                PartVal::Name("spark")
+            } else {
+                sym_val
+            };
             if is_feline {
                 s.ears = PartVal::Name(if rest { "nod" } else { "stand" });
                 s.tail = PartVal::Name(if clip_mod != 0 { "sway" } else { "puff" });
@@ -668,7 +727,11 @@ pub fn build_clip_layers(
             let up = opts.clip_param == Some(1);
             s.body = PartVal::Name(if opts.dir_left { "turnL" } else { "turnR" });
             s.eyes = PartVal::Name(if up {
-                if opts.dir_left { "upL" } else { "upR" }
+                if opts.dir_left {
+                    "upL"
+                } else {
+                    "upR"
+                }
             } else if opts.dir_left {
                 "openL"
             } else {
@@ -841,23 +904,47 @@ pub fn build_clip_layers(
 
     let sh = |opt: Option<Layer>| opt.map(|l| l.shifted(0, s.sink));
     let mut out = Vec::with_capacity(14);
-    if let Some(sp)=friend {
-        let mut body=crate::friends::body(sp,pose_key,tick_idx,opts);
-        if sp==Species::Fish && pose_key=="drift" {
+    if let Some(sp) = friend {
+        let mut body = crate::friends::body(sp, pose_key, tick_idx, opts);
+        if sp == Species::Fish && pose_key == "drift" {
             // Invert only the swimming silhouette, never the ground or bubbles.
-            if let LayerPixels::Owned(ref mut pixels)=body.data{
-                for row in 0..4{for x in 0..body.w{pixels.swap((row+4)*body.w+x,(12-row)*body.w+x);}}
+            if let LayerPixels::Owned(ref mut pixels) = body.data {
+                for row in 0..4 {
+                    for x in 0..body.w {
+                        pixels.swap((row + 4) * body.w + x, (12 - row) * body.w + x);
+                    }
+                }
             }
-            let eye=resolve_layer(species,"eyes",PartVal::Name("shut")).map(|l|l.shifted(0,2));
-            let bubble=resolve_layer(species,"sym",PartVal::Name(if tick_idx%8<4{"sleepBubble0"}else{"sleepBubble1"}));
-            out.extend([shadow,Some(body),eye,bubble].into_iter().flatten());
+            let bubble = resolve_layer(
+                species,
+                "sym",
+                PartVal::Name(if tick_idx % 8 < 4 {
+                    "sleepBubble0"
+                } else {
+                    "sleepBubble1"
+                }),
+            );
+            out.extend([shadow, Some(body), bubble].into_iter().flatten());
             return out;
         }
-        let dy=if sp==Species::Buddy || !matches!(pose_key,"sleep"|"loaf"){1}else{0};
-        let sink=if matches!(pose_key,"sleep"|"loaf"){if sp==Species::Fish{1}else{2}}else if opts.breath{1}else{0};
-        let prop1=if sp==Species::Fish && pose_key=="happy"{None}else{prop1};
-        let face=eyes.map(|l|l.shifted(0,dy+sink));
-        out.extend([back_prop.take(),shadow,sh(Some(body)),sh(face),prop1,prop2,extra_sym].into_iter().flatten());
+        let prop1 = if sp == Species::Fish && pose_key == "happy" {
+            None
+        } else {
+            prop1
+        };
+
+        out.extend(
+            [
+                back_prop.take(),
+                shadow,
+                Some(body),
+                prop1,
+                prop2,
+                extra_sym,
+            ]
+            .into_iter()
+            .flatten(),
+        );
         return out;
     }
     if !is_feline {
@@ -949,7 +1036,11 @@ fn pick_seams(lines: &[String], count: usize, remove: bool, protect_tail: usize)
         }
         cand.push((i, score, pure));
     }
-    cand.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(&b.0)));
+    cand.sort_by(|a, b| {
+        a.1.partial_cmp(&b.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.0.cmp(&b.0))
+    });
     let limit = count.min(n - 2);
     let mut picked = 0usize;
     for &(i, _, pure) in &cand {
@@ -992,11 +1083,17 @@ fn build_seam_map(n: usize, remove_set: &[bool], dup_set: &[bool]) -> Vec<usize>
     map
 }
 
+struct Squashed<X, Y> {
+    layer: Layer,
+    x: X,
+    y: Y,
+}
+
 fn squash_layers_to_grid(
     body_layers: &[Layer],
     sq_w: i32,
     sq_h: i32,
-) -> Option<(Layer, impl Fn(i32) -> i32, impl Fn(i32) -> i32)> {
+) -> Option<Squashed<impl Fn(i32) -> i32, impl Fn(i32) -> i32>> {
     let mut min_x = i32::MAX;
     let mut max_x = i32::MIN;
     let mut min_y = i32::MAX;
@@ -1035,7 +1132,9 @@ fn squash_layers_to_grid(
     }
 
     let rows_sig: Vec<String> = (0..h)
-        .map(|y| unsafe { String::from_utf8_unchecked(g[y * w..(y + 1) * w].iter().map(|&b| b + 32).collect()) })
+        .map(|y| unsafe {
+            String::from_utf8_unchecked(g[y * w..(y + 1) * w].iter().map(|&b| b + 32).collect())
+        })
         .collect();
     let cols_sig: Vec<String> = (0..w)
         .map(|x| {
@@ -1047,7 +1146,22 @@ fn squash_layers_to_grid(
     let dw = sq_w.max(-(w as i32 - 2));
     let dh = sq_h.max(-(h as i32 - 2));
     let col_pick = pick_seams(&cols_sig, dw.unsigned_abs() as usize, dw < 0, 0);
-    let row_pick = pick_seams(&rows_sig, dh.unsigned_abs() as usize, dh < 0, 2);
+    let mut row_pick = pick_seams(&rows_sig, dh.unsigned_abs() as usize, dh < 0, 2);
+    // Keep a visible eye row even when a deep impact removes most of the face.
+    if dh < 0 {
+        let eyes = |y: usize| g[y * w..(y + 1) * w].contains(&CHAR_EYE);
+        if !(0..h).any(|y| eyes(y) && !row_pick[y]) {
+            if let Some(y) = (0..h).rev().find(|&y| eyes(y)) {
+                row_pick[y] = false;
+                if let Some(other) = (0..h.saturating_sub(2))
+                    .rev()
+                    .find(|&i| !eyes(i) && !row_pick[i])
+                {
+                    row_pick[other] = true;
+                }
+            }
+        }
+    }
     let empty_w = vec![false; w];
     let empty_h = vec![false; h];
     let col_map = build_seam_map(
@@ -1073,8 +1187,8 @@ fn squash_layers_to_grid(
         }
     }
 
-    let row_map_c = row_map.clone();
-    let col_map_c = col_map.clone();
+    let row_map_c = row_map;
+    let col_map_c = col_map;
     let shift_x = move |x: i32| -> i32 {
         let src = (x - min_x).clamp(0, w as i32 - 1) as usize;
         let t = (src..w)
@@ -1093,8 +1207,8 @@ fn squash_layers_to_grid(
         top + t - (min_y + src as i32)
     };
 
-    Some((
-        Layer {
+    Some(Squashed {
+        layer: Layer {
             ox: left,
             oy: top,
             w: new_w,
@@ -1104,9 +1218,9 @@ fn squash_layers_to_grid(
             is_sym: false,
             data: LayerPixels::Owned(out_px),
         },
-        shift_x,
-        shift_y,
-    ))
+        x: shift_x,
+        y: shift_y,
+    })
 }
 
 // ── Prismatic Coat Shader (exact evalChromaColorAt) ──
@@ -1172,9 +1286,15 @@ fn blend_source_atop_rgb(dst_premul: u32, rgb: [u8; 3], alpha: f32) -> u32 {
     let dr = ((dst_premul >> 16) & 0xFF) as f32;
     let dg = ((dst_premul >> 8) & 0xFF) as f32;
     let db = (dst_premul & 0xFF) as f32;
-    let nr = (dr * inv + rgb[0] as f32 * da_f * a).round().clamp(0.0, 255.0) as u32;
-    let ng = (dg * inv + rgb[1] as f32 * da_f * a).round().clamp(0.0, 255.0) as u32;
-    let nb = (db * inv + rgb[2] as f32 * da_f * a).round().clamp(0.0, 255.0) as u32;
+    let nr = (dr * inv + rgb[0] as f32 * da_f * a)
+        .round()
+        .clamp(0.0, 255.0) as u32;
+    let ng = (dg * inv + rgb[1] as f32 * da_f * a)
+        .round()
+        .clamp(0.0, 255.0) as u32;
+    let nb = (db * inv + rgb[2] as f32 * da_f * a)
+        .round()
+        .clamp(0.0, 255.0) as u32;
     (da << 24) | (nr << 16) | (ng << 8) | nb
 }
 
@@ -1204,7 +1324,13 @@ impl HabLight {
 }
 
 /// Evaluate directional rim light from right-corner habitat prop onto mascot (exact evalActorHabLight).
-pub fn eval_actor_hab_light(mode: &str, mascot_cx: f32, foot_y: f32, stage_w: f32, px: i32) -> HabLight {
+pub fn eval_actor_hab_light(
+    mode: &str,
+    mascot_cx: f32,
+    foot_y: f32,
+    stage_w: f32,
+    px: i32,
+) -> HabLight {
     let Some(lk) = habitat_light_kind(mode) else {
         return HabLight::NONE;
     };
@@ -1218,7 +1344,11 @@ pub fn eval_actor_hab_light(mode: &str, mascot_cx: f32, foot_y: f32, stage_w: f3
     let lv = (strength * 10.0).round() as i32;
     let dir = if lv > 0 && dx.abs() > 24.0 {
         let m = (dx.abs() / 42.0).round().clamp(1.0, 2.0) as i32;
-        if dx < 0.0 { m } else { -m }
+        if dx < 0.0 {
+            m
+        } else {
+            -m
+        }
     } else {
         0
     };
@@ -1234,6 +1364,7 @@ pub struct RenderOpts {
     pub ty_grid: i32,
     pub sq_w: i32,
     pub sq_h: i32,
+    pub roll: bool,
     pub rot_deg: f32,
     pub chroma: bool,
     pub chroma_phase: f32,
@@ -1247,8 +1378,7 @@ pub struct RenderOpts {
 pub fn render_mascot_buffer(
     buf: &mut [u32],
     tmp: &mut [u32],
-    buf_w: i32,
-    buf_h: i32,
+    (buf_w, buf_h): (i32, i32),
     px: i32,
     species: Species,
     layers: &[Layer],
@@ -1256,13 +1386,21 @@ pub fn render_mascot_buffer(
 ) {
     buf.fill(0);
     let mut custom;
-    let pal = if matches!(species,Species::Fish|Species::Buddy){
-        custom=PALETTES_ARGB[Species::Clawd.palette_idx()];
-        for (index,c) in [(1,b'l'),(21,b'w'),(22,b'g'),(25,b'h')] {
-            custom[index-1]=crate::friends::color(c,species==Species::Fish);
+    let pal = if matches!(species, Species::Fish | Species::Buddy) {
+        custom = PALETTES_ARGB[Species::Clawd.palette_idx()];
+        for (index, c) in [
+            (CHAR_EYE as usize, b'd'),
+            (1, b'l'),
+            (21, b'w'),
+            (22, b'g'),
+            (25, b'h'),
+        ] {
+            custom[index - 1] = crate::friends::color(c, species == Species::Fish);
         }
         &custom
-    }else{&PALETTES_ARGB[species.palette_idx()]};
+    } else {
+        &PALETTES_ARGB[species.palette_idx()]
+    };
 
     let mut grounded = Vec::new();
     let mut body_ls = Vec::new();
@@ -1278,7 +1416,12 @@ pub fn render_mascot_buffer(
     }
 
     let elastic: Vec<Layer> = if (opts.sq_w != 0 || opts.sq_h != 0) && !body_ls.is_empty() {
-        if let Some((sq_l, sx, sy)) = squash_layers_to_grid(&body_ls, opts.sq_w, opts.sq_h) {
+        if let Some(Squashed {
+            layer: sq_l,
+            x: sx,
+            y: sy,
+        }) = squash_layers_to_grid(&body_ls, opts.sq_w, opts.sq_h)
+        {
             let mut v = Vec::with_capacity(1 + rigid_ls.len());
             v.push(sq_l);
             for r in &rigid_ls {
@@ -1317,7 +1460,11 @@ pub fn render_mascot_buffer(
         }
     };
 
-    let draw_layer_set = |target: &mut [u32], ls: &[Layer], flip_x: bool, ty_g: i32, apply_chroma: bool| {
+    let draw_layer_set = |target: &mut [u32],
+                          ls: &[Layer],
+                          flip_x: bool,
+                          ty_g: i32,
+                          apply_chroma: bool| {
         for part in ls {
             for ry in 0..part.h {
                 for rx in 0..part.w {
@@ -1395,7 +1542,11 @@ pub fn render_mascot_buffer(
 
     // Exact directional habitat rim light (source-atop tinting only opaque mascot pixels)
     if opts.hab_light.lv > 0 {
-        let p = rim_pal(if opts.hab_light.warm { "amber" } else { "default" });
+        let p = rim_pal(if opts.hab_light.warm {
+            "amber"
+        } else {
+            "default"
+        });
         let lv = opts.hab_light.lv as f32 / 10.0;
         let top_y = ((OY_GRID - 2) * px).max(0);
         let bot_y = ((OY_GRID + 10) * px).min(buf_h);
@@ -1440,7 +1591,8 @@ pub fn render_mascot_buffer(
                     }
                     let d = ((x as f32 - cx).powi(2) + dy * dy).sqrt() / r_top;
                     if d < 1.0 {
-                        target[idx] = blend_source_atop_rgb(target[idx], p[0], (1.0 - d) * 0.30 * lv);
+                        target[idx] =
+                            blend_source_atop_rgb(target[idx], p[0], (1.0 - d) * 0.30 * lv);
                     }
                 }
             }
@@ -1453,12 +1605,17 @@ pub fn render_mascot_buffer(
         let cos_a = rad.cos();
         let sin_a = rad.sin();
         let ax = anchor_x as f32;
-        let ay = anchor_y as f32;
+        let ay = anchor_y as f32 - if opts.roll { 6. * px as f32 } else { 0. };
         for y in 0..buf_h {
             if opts.clip_feet_below && y >= anchor_y {
                 continue;
             }
-            let dy = y as f32 - ay;
+            let dy = y as f32 - ay
+                + if opts.roll {
+                    (sin_a.abs() * 4. + (1. - cos_a) * 0.5) * px as f32
+                } else {
+                    0.
+                };
             let row_off = (y * buf_w) as usize;
             for x in 0..buf_w {
                 let dx = x as f32 - ax;
@@ -1479,11 +1636,16 @@ pub fn render_mascot_buffer(
 
 // ── Habitat Prop Selection & Crisp Rendering (all 11 props + breathing glow) ──
 
-pub fn resolve_habitat_mode_for_time(hour: u32, day_idx: u64, seed: u64, force_hourglass: bool) -> &'static str {
+pub fn resolve_habitat_mode_for_time(
+    hour: u32,
+    day_idx: u64,
+    seed: u64,
+    force_hourglass: bool,
+) -> &'static str {
     if force_hourglass {
         return "hourglass";
     }
-    let pool: &[&str] = if hour >= 21 || hour < 6 {
+    let pool: &[&str] = if !(6..21).contains(&hour) {
         &HABITAT_MODES[0..6]
     } else if hour < 11 {
         &["coffee", "cactus", "books"]
@@ -1542,21 +1704,36 @@ pub fn render_habitat_buffer(
                     let (rgb, a) = if d < 0.34 {
                         (p[0], 0.32 * (1.0 - d / 0.34) + 0.15 * (d / 0.34))
                     } else if d < 0.62 {
-                        (p[1], 0.15 * (1.0 - (d - 0.34) / 0.28) + 0.048 * ((d - 0.34) / 0.28))
+                        (
+                            p[1],
+                            0.15 * (1.0 - (d - 0.34) / 0.28) + 0.048 * ((d - 0.34) / 0.28),
+                        )
                     } else {
                         (p[1], 0.048 * (1.0 - (d - 0.62) / 0.38))
                     };
                     let ai = (a * pulse * 255.0).round().clamp(0.0, 255.0) as u32;
                     if ai > 0 {
-                        col = premultiply((ai << 24) | ((rgb[0] as u32) << 16) | ((rgb[1] as u32) << 8) | rgb[2] as u32);
+                        col = premultiply(
+                            (ai << 24)
+                                | ((rgb[0] as u32) << 16)
+                                | ((rgb[1] as u32) << 8)
+                                | rgb[2] as u32,
+                        );
                     }
                 }
                 let gdx = dx / gx_rad;
                 let gd = (gdx * gdx + gdy * gdy).sqrt();
                 if gd < 1.0 {
-                    let ga = (0.26 * (1.0 - gd) * pulse * 255.0).round().clamp(0.0, 255.0) as u32;
+                    let ga = (0.26 * (1.0 - gd) * pulse * 255.0)
+                        .round()
+                        .clamp(0.0, 255.0) as u32;
                     if ga > 0 {
-                        let gsrc = premultiply((ga << 24) | ((p[0][0] as u32) << 16) | ((p[0][1] as u32) << 8) | p[0][2] as u32);
+                        let gsrc = premultiply(
+                            (ga << 24)
+                                | ((p[0][0] as u32) << 16)
+                                | ((p[0][1] as u32) << 8)
+                                | p[0][2] as u32,
+                        );
                         col = blend_premul(col, gsrc);
                     }
                 }

@@ -15,12 +15,12 @@ const BUDDY: &[&str] = &[
     "  llllllllllll  ",
     "  llllllllllll  ",
     "llllllllllllllll",
-    "ll llllhhllll ll",
-    "   llllhhllll   ",
+    "ll llllllllll ll",
+    "   llllllllll   ",
     "    ll    ll    ",
     "    gg    gg    ",
 ];
-// Tray version has baked eyes. Desktop eyes come from the shared face atlas.
+// Tray version has baked eyes. Desktop eyes share the body grid and transform.
 pub const FISH: &[&str] = &[
     "      gggg      ",
     "    llllllll    ",
@@ -79,7 +79,7 @@ pub fn body(sp: Species, pose: &str, t: u64, opts: ClipOpts) -> Layer {
             if !fish && y < 3 && opts.breath {
                 gy += 1;
             }
-            if !fish && y == 12 && pose == "walk" && (x < 8) == ((t / 2) % 2 == 0) {
+            if !fish && y == 12 && pose == "walk" && (x < 8) == ((t / 2).is_multiple_of(2)) {
                 gy -= 1;
             }
             if !fish
@@ -114,6 +114,26 @@ pub fn body(sp: Species, pose: &str, t: u64, opts: ClipOpts) -> Layer {
             }
         }
     }
+    // Eye pixels deform with the silhouette, including landing and upside-down drift.
+    let y = if fish { 7 } else { 6 };
+    for x in [8, 13] {
+        let k = y * 22 + (x + opts.eye_scan.clamp(-1, 1)) as usize;
+        let ink = crate::atlas_data::CHAR_EYE;
+        grid[k + 22] = ink;
+        if sleep || pose == "drift" || opts.blink_stage == Some("closed") {
+            grid[k + 23] = ink;
+        } else if matches!(pose, "happy" | "wave" | "nuzzle") {
+            grid[k] = ink;
+            grid[k + 23] = ink;
+            grid[k + 21] = ink;
+            grid[k + 22] = CHAR_HASH;
+        } else if opts.blink_stage.is_none() {
+            grid[k] = ink;
+            if pose == "angry" {
+                grid[if x == 8 { k - 23 } else { k - 21 }] = ink;
+            }
+        }
+    }
     let sink = if sleep && fish {
         1
     } else if sleep {
@@ -124,7 +144,7 @@ pub fn body(sp: Species, pose: &str, t: u64, opts: ClipOpts) -> Layer {
         0
     };
     for _ in 0..sink {
-        grid.copy_within(0..11 * 22, 22);
+        grid.copy_within(0..12 * 22, 22);
         grid[..22].fill(0);
     }
     Layer {
@@ -142,6 +162,40 @@ pub fn body(sp: Species, pose: &str, t: u64, opts: ClipOpts) -> Layer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn eyes_stay_inside_body() {
+        for sp in [Species::Buddy, Species::Fish] {
+            for pose in ["flat", "dangle", "squash", "sleep", "happy", "idle"] {
+                for blink_stage in [Some("half"), Some("closed"), None] {
+                    for breath in [false, true] {
+                        let l = body(
+                            sp,
+                            pose,
+                            1,
+                            ClipOpts {
+                                blink_stage,
+                                breath,
+                                ..Default::default()
+                            },
+                        );
+                        let LayerPixels::Owned(data) = l.data else {
+                            panic!()
+                        };
+                        let mut count = 0;
+                        for (i, &c) in data.iter().enumerate() {
+                            if c == crate::atlas_data::CHAR_EYE {
+                                count += 1;
+                                for j in [i - 1, i + 1, i - 22, i + 22] {
+                                    assert_ne!(data[j], 0);
+                                }
+                            }
+                        }
+                        assert!(count >= 2);
+                    }
+                }
+            }
+        }
+    }
     #[test]
     fn consistent_faces() {
         for sp in [Species::Fish, Species::Buddy] {

@@ -171,7 +171,26 @@ impl Tray {
         Shell_NotifyIconW(2, &self.data);
     }
 }
-pub unsafe fn menu(owner: Hwnd, mask: u8, mode: u32, snap: detector::AiSnapshot) -> u32 {
+pub struct MenuState {
+    pub mask: u8,
+    pub mode: u32,
+    pub roam: u32,
+    pub click_through: bool,
+    pub can_join: bool,
+    pub nearby: usize,
+    pub snap: detector::AiSnapshot,
+}
+
+pub unsafe fn menu(owner: Hwnd, state: MenuState) -> u32 {
+    let MenuState {
+        mask,
+        mode,
+        roam,
+        click_through,
+        can_join,
+        nearby,
+        snap,
+    } = state;
     let menu = CreatePopupMenu();
     if menu.is_null() {
         return 0;
@@ -220,6 +239,55 @@ pub unsafe fn menu(owner: Hwnd, mask: u8, mode: u32, snap: detector::AiSnapshot)
     item(0, 7, "全部显示并归位");
     item(0, 8, "全部隐藏");
     item(0, 14, "专属动作秀");
+    let submenu = |label: &str, entries: &[&str], first: usize, checked: Option<u32>| {
+        let sub = CreatePopupMenu();
+        if sub.is_null() {
+            return;
+        }
+        for (i, name) in entries.iter().enumerate() {
+            AppendMenuW(
+                sub,
+                match first + i {
+                    20 | 21 | 23 if nearby < 2 => 3,
+                    30 if !can_join => 3,
+                    31 if nearby < 3 => 3,
+                    32 if nearby < 4 => 3,
+                    _ if checked == Some(i as u32) => 8,
+                    _ => 0,
+                },
+                first + i,
+                wide(name).as_ptr(),
+            );
+        }
+        item(0x10, sub as usize, label);
+    };
+    submenu(
+        "休闲动作",
+        &["单人动作秀", "说悄悄话", "一起打球", "抱抱入睡", "邻居击掌"],
+        19,
+        None,
+    );
+    submenu("接力跳", &["三只接力", "四只接力"], 31, None);
+    submenu(
+        "午睡时间",
+        &[
+            "独自打盹",
+            "两只靠着睡",
+            "三只叠睡",
+            "四只叠睡",
+            "一起排排睡",
+            "挤成一团睡",
+            "再来一只挨着睡",
+        ],
+        24,
+        None,
+    );
+    submenu(
+        "活动范围",
+        &["整个屏幕", "右半屏", "右侧三分之一"],
+        16,
+        Some(roam),
+    );
     item(0x800, 0, "");
     for (i, label) in ["智能置顶（全屏时避让）", "始终置顶", "不置顶"]
         .iter()
@@ -227,6 +295,11 @@ pub unsafe fn menu(owner: Hwnd, mask: u8, mode: u32, snap: detector::AiSnapshot)
     {
         item(if mode == i as u32 { 8 } else { 0 }, 11 + i, label);
     }
+    item(
+        if click_through { 8 } else { 0 },
+        33,
+        "防遮挡模式（鼠标穿透）",
+    );
     item(0x800, 0, "");
     item(if startup() { 8 } else { 0 }, 9, "开机自动启动");
     item(0x800, 0, "");
@@ -243,7 +316,9 @@ pub unsafe fn menu(owner: Hwnd, mask: u8, mode: u32, snap: detector::AiSnapshot)
 
 pub unsafe fn about() {
     let text = concat!(
-        "AIs  v", env!("CARGO_PKG_VERSION"), "   ·   Windows 像素桌宠\n",
+        "AIs  v",
+        env!("CARGO_PKG_VERSION"),
+        "   ·   Windows 像素桌宠\n",
         "项目与源码   https://github.com/SwordClanXiaoYu/AIs\n\n",
         "四只初始角色、像素图集与动作系统\n",
         "Obsidian Prism  © 2026 RMvdesi\n",
@@ -254,5 +329,10 @@ pub unsafe fn about() {
         "依据 GPL-3.0-only 可修改、再分发，不提供担保。\n",
         "详见随附 LICENSE、NOTICE 和 THIRD_PARTY_NOTICES.md。"
     );
-    MessageBoxW(null_mut(), wide(text).as_ptr(), wide("关于 AIs").as_ptr(), 0x40040);
+    MessageBoxW(
+        null_mut(),
+        wide(text).as_ptr(),
+        wide("关于 AIs").as_ptr(),
+        0x40040,
+    );
 }
