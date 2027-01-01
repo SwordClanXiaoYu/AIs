@@ -29,6 +29,8 @@ pub(super) struct RenderKey {
     snap: Option<char>,
     glance: i32,
     deformation: (i32, i32, i32, f32),
+    curl: (i32, i32),
+    chest: i32,
     shadowless: bool,
     measure_body: bool,
     covered: bool,
@@ -87,6 +89,9 @@ impl World {
             }
         }
         let activity = self.snapshot.status[m.species as usize];
+        if activity == crate::detector::Activity::Waiting {
+            return ("peek", 0, 0, 0);
+        }
         if activity == crate::detector::Activity::Error {
             return ("angry", 0, 0, 0);
         }
@@ -115,6 +120,19 @@ impl World {
 
         for id in 0..self.mascots.len() {
             let (pose, sq_w, mut sq_h, lift) = self.resolve_pose(id);
+            let lean = self.visit_tilt(id);
+            let (roll, rub, turned, paw) = self.dream_pose(id);
+            let chest = if pose == "sleep" {
+                self.chest_lift(id) + roll
+            } else {
+                0
+            };
+            let curl = if pose == "sleep" {
+                let (tuck, lean) = self.cuddle(id);
+                (tuck, lean + rub)
+            } else {
+                (0, 0)
+            };
             let has_rider = self.has_rider(id);
             let covered = has_rider || self.sleeper_above(id);
             let effective_pose = if has_rider && pose == "idle" {
@@ -282,6 +300,12 @@ impl World {
                             -1
                         }
                     }
+                    // Raise seated poses together with their foreground props so
+                    // shorter pets can still see over the page.
+                    "book" | "paper" => -2,
+                    "sketch" => -3,
+                    "write" | "game" => -1,
+                    "listen" if !matches!(clip_tick % 12, 0 | 1 | 6) => -1,
                     "temper" if clip_tick % 5 == 0 => -1,
                     "play" => -(((gesture + if m.dir_left { 8. } else { 0. })
                         * std::f32::consts::PI
@@ -321,7 +345,7 @@ impl World {
             } else if effective_pose == "dizzy" {
                 ((clip_tick as f32 * 0.6).sin() * 12.).round()
             } else {
-                rot_deg.round()
+                (rot_deg + lean).round()
             };
 
             let hl = if m.dragging || m.ballistic {
@@ -342,7 +366,9 @@ impl World {
                 -1
             };
 
-            let detail_frame = if struck {
+            let detail_frame = if effective_pose == "sleep" {
+                (paw + 5) as u32
+            } else if struck {
                 (elapsed / 16.) as u32
             } else if matches!(effective_pose, "play" | "taste")
                 || leisure::FOOD.contains(&effective_pose)
@@ -369,10 +395,12 @@ impl World {
                 snap: claw_snap,
                 glance,
                 deformation: (sq_w, sq_h, ty_grid, rot_q),
+                curl,
+                chest,
                 shadowless: no_shadow,
                 measure_body,
                 covered,
-                mirror: m.mirror,
+                mirror: m.mirror ^ (pose == "sleep" && turned),
                 left: m.dir_left,
                 light: (hl.lv, hl.dir),
                 chroma: (cp_bucket, esp),
@@ -427,7 +455,7 @@ impl World {
                 m.species,
                 &layers,
                 &RenderOpts {
-                    mirror: m.mirror,
+                    mirror: m.mirror ^ (pose == "sleep" && turned),
                     ty_grid,
                     sq_w,
                     sq_h,
@@ -440,6 +468,20 @@ impl World {
                     clip_feet_below: false,
                 },
             );
+            if effective_pose == "roll" {
+                // A rolling tail can extend past the nominal foot anchor.
+                let stride = bw as usize;
+                let floor = ((crate::rig::OY_GRID + 10) * px) as usize * stride;
+                if let Some(last) = m.buf[floor..].iter().rposition(|&v| v != 0) {
+                    let shift = (last / stride + 1) * stride;
+                    m.buf.copy_within(shift.., 0);
+                    let end = m.buf.len() - shift;
+                    m.buf[end..].fill(0);
+                }
+            }
+            if curl != (0, 0) || chest > 0 {
+                nestle(&mut m.buf, px, m.species, curl, chest);
+            }
             let measure = |body: &[u32]| {
                 measure_body.then(|| Profile::measure(body, px, m.species == Species::Buddy))
             };
@@ -460,6 +502,9 @@ impl World {
             } else {
                 m.contact = measure(&m.buf);
             }
+            if effective_pose == "sleep" && paw != 0 {
+                leisure::sleepy_paws(&mut m.buf, px, paw);
+            }
             leisure::draw(
                 &mut m.buf,
                 px,
@@ -476,5 +521,85 @@ impl World {
         }
         self.align_towers();
         self.align_sleepers();
+    }
+}
+
+// Keep the entire face on one integer translation. Below the chin the
+// belly curves back towards the planted paws. Never resample an eye.
+fn nestle(buf: &mut [u32], px: i32, species: Species, (curl, lean): (i32, i32), chest: i32) {
+    let stride = (34 * px) as usize;
+    let sink = match species {
+        Species::Dragon => curl,
+        Species::Clawd => (curl * 2).min(px),
+        _ => 0,
+    };
+    for y in (18 * px..30 * px).rev() {
+        let src = y - sink;
+        let base = (y as usize) * stride;
+        if sink > 0 {
+            if src >= 18 * px {
+                buf.copy_within(src as usize * stride..(src as usize + 1) * stride, base);
+            } else {
+                buf[base..base + stride].fill(0);
+            }
+        }
+        let row = &mut buf[base..base + stride];
+        let offset = match src / px {
+            28 => -lean / 3,
+            29 => -lean / 2,
+            27 => 0,
+            18..=23 => lean,
+            _ => lean / 2,
+        };
+        if offset > 0 {
+            row.rotate_right(offset as usize)
+        }
+        if offset < 0 {
+            row.rotate_left((-offset) as usize)
+        }
+        // Round off the lower corners and let the flanks spread on exhale.
+        if species == Species::Dragon {
+            continue;
+        }
+        let belly = if species == Species::Clawd { 28 } else { 29 };
+        if src / px == belly {
+            let inset = match species {
+                Species::Cat | Species::Buddy | Species::Clawd => curl * 2,
+                _ => curl,
+            } as usize;
+            let mid = stride / 2;
+            if let Some(l) = row[..mid].iter().position(|&v| v != 0) {
+                row[l..(l + inset).min(mid)].fill(0);
+            }
+            if let Some(r) = row.iter().rposition(|&v| v != 0) {
+                if r >= mid + inset {
+                    row[r + 1 - inset..=r].fill(0);
+                }
+            }
+        } else if (27..=28).contains(&(src / px)) {
+            let spread = ((curl + 1) / 2) as usize;
+            if let Some(l) = row.iter().position(|&p| p != 0) {
+                let r = row.iter().rposition(|&p| p != 0).unwrap();
+                let (a, b) = (row[l], row[r]);
+                if l >= 7 * px as usize {
+                    row[l - spread..l].fill(a);
+                }
+                if r < 27 * px as usize {
+                    row[r + 1..r + 1 + spread].fill(b);
+                }
+            }
+        }
+    }
+
+    // Keep the paws planted. Move the chest and head together and extend
+    // the last scanline under the chin to join the stationary belly.
+    if chest > 0 {
+        let start = (18 * px) as usize * stride;
+        let end = (28 * px + sink) as usize * stride;
+        let lift = chest as usize * stride;
+        buf.copy_within(start..end, start - lift);
+        for y in 0..chest as usize {
+            buf.copy_within(end - lift - stride..end - lift, end - lift + y * stride);
+        }
     }
 }

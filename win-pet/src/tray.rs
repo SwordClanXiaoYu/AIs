@@ -79,6 +79,16 @@ pub unsafe fn first() -> bool {
     let error = GetLastError();
     !handle.is_null() && error != 183
 }
+pub fn update_dialog(s: &str, confirm: bool) -> bool {
+    unsafe {
+        MessageBoxW(
+            null_mut(),
+            wide(s).as_ptr(),
+            wide("AIs · 检查更新").as_ptr(),
+            0x40000 | if confirm { 0x124 } else { 0x40 },
+        ) == 6
+    }
+}
 pub unsafe fn warn(s: &str) {
     MessageBoxW(null_mut(), wide(s).as_ptr(), wide("AIs").as_ptr(), 0x40030);
 }
@@ -172,23 +182,23 @@ impl Tray {
     }
 }
 pub struct MenuState {
+    pub updating: bool,
     pub mask: u8,
     pub mode: u32,
     pub roam: u32,
     pub click_through: bool,
-    pub can_join: bool,
-    pub nearby: usize,
+    pub bars_only: bool,
     pub snap: detector::AiSnapshot,
 }
 
 pub unsafe fn menu(owner: Hwnd, state: MenuState) -> u32 {
     let MenuState {
+        updating,
         mask,
         mode,
         roam,
         click_through,
-        can_join,
-        nearby,
+        bars_only,
         snap,
     } = state;
     let menu = CreatePopupMenu();
@@ -211,7 +221,7 @@ pub unsafe fn menu(owner: Hwnd, state: MenuState) -> u32 {
     item(3, 0, "设置    ·    勾选显示角色");
     for (i, name) in [
         "Claude   /   Claude Code",
-        "Gemini   /   Antigravity",
+        "反重力   /   Antigravity",
         "ChatGPT   /   Codex",
         "DeepSeek   /   DSH",
         "WorkBuddy",
@@ -225,6 +235,8 @@ pub unsafe fn menu(owner: Hwnd, state: MenuState) -> u32 {
         } else {
             match snap.status[i] {
                 detector::Activity::Idle => "暂无活动",
+                detector::Activity::Waiting => "等待确认",
+                detector::Activity::Recent if snap.working[i] => "工作中",
                 detector::Activity::Recent => "近期活跃",
                 detector::Activity::Error => "请求异常",
             }
@@ -238,8 +250,8 @@ pub unsafe fn menu(owner: Hwnd, state: MenuState) -> u32 {
     item(0x800, 0, "");
     item(0, 7, "全部显示并归位");
     item(0, 8, "全部隐藏");
-    item(0, 14, "专属动作秀");
-    let submenu = |label: &str, entries: &[&str], first: usize, checked: Option<u32>| {
+    item(0x800, 0, "");
+    let submenu = |label: &str, entries: &[&str], first: usize, checked: u32| {
         let sub = CreatePopupMenu();
         if sub.is_null() {
             return;
@@ -247,14 +259,7 @@ pub unsafe fn menu(owner: Hwnd, state: MenuState) -> u32 {
         for (i, name) in entries.iter().enumerate() {
             AppendMenuW(
                 sub,
-                match first + i {
-                    20 | 21 | 23 if nearby < 2 => 3,
-                    30 if !can_join => 3,
-                    31 if nearby < 3 => 3,
-                    32 if nearby < 4 => 3,
-                    _ if checked == Some(i as u32) => 8,
-                    _ => 0,
-                },
+                if checked == i as u32 { 8 } else { 0 },
                 first + i,
                 wide(name).as_ptr(),
             );
@@ -262,31 +267,16 @@ pub unsafe fn menu(owner: Hwnd, state: MenuState) -> u32 {
         item(0x10, sub as usize, label);
     };
     submenu(
-        "休闲动作",
-        &["单人动作秀", "说悄悄话", "一起打球", "抱抱入睡", "邻居击掌"],
-        19,
-        None,
-    );
-    submenu("接力跳", &["三只接力", "四只接力"], 31, None);
-    submenu(
-        "午睡时间",
-        &[
-            "独自打盹",
-            "两只靠着睡",
-            "三只叠睡",
-            "四只叠睡",
-            "一起排排睡",
-            "挤成一团睡",
-            "再来一只挨着睡",
-        ],
-        24,
-        None,
-    );
-    submenu(
         "活动范围",
         &["整个屏幕", "右半屏", "右侧三分之一"],
         16,
-        Some(roam),
+        roam,
+    );
+    submenu(
+        "额度显示",
+        &["完整卡片", "仅显示进度条"],
+        34,
+        bars_only as u32,
     );
     item(0x800, 0, "");
     for (i, label) in ["智能置顶（全屏时避让）", "始终置顶", "不置顶"]
@@ -303,6 +293,11 @@ pub unsafe fn menu(owner: Hwnd, state: MenuState) -> u32 {
     item(0x800, 0, "");
     item(if startup() { 8 } else { 0 }, 9, "开机自动启动");
     item(0x800, 0, "");
+    if updating {
+        item(3, 36, "正在检查或下载更新…");
+    } else {
+        item(0, 36, "检查更新…");
+    }
     item(0, 15, "关于 AIs 与开源许可");
     item(0, 10, "退出桌宠");
     let mut pt = Point::default();

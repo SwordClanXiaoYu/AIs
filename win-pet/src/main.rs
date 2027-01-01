@@ -8,8 +8,11 @@ mod friends;
 mod leisure;
 mod passthrough;
 mod props;
+mod quota;
 mod rig;
+mod status;
 mod tray;
+mod updater;
 mod world;
 
 use std::ffi::c_void;
@@ -334,6 +337,16 @@ impl LayeredSurface {
     }
 
     unsafe fn push_bitmap_and_pos(&self, screen_dc: Hdc, src_pixels: &[u32], x: i32, y: i32) {
+        self.push_with_alpha(screen_dc, src_pixels, x, y, 255);
+    }
+    unsafe fn push_with_alpha(
+        &self,
+        screen_dc: Hdc,
+        src_pixels: &[u32],
+        x: i32,
+        y: i32,
+        opacity: u8,
+    ) {
         let count = (self.w * self.h) as usize;
         let dst = std::slice::from_raw_parts_mut(self.bits, count);
         dst.copy_from_slice(&src_pixels[..count]);
@@ -347,7 +360,7 @@ impl LayeredSurface {
         let blend = BlendFunction {
             blend_op: AC_SRC_OVER,
             blend_flags: 0,
-            source_constant_alpha: 255,
+            source_constant_alpha: opacity,
             alpha_format: AC_SRC_ALPHA,
         };
         UpdateLayeredWindow(
@@ -400,12 +413,16 @@ impl LayeredSurface {
 }
 
 struct AppState {
+    updating: bool,
+    quota_request: Option<(usize, Point, bool)>,
+    quota_close: bool,
     tray: tray::Tray,
     mask: u8,
     pending: u32,
     topmost: bool,
     mode: u32,
     click_through: bool,
+    bars_only: bool,
     world: World,
     surfaces: Vec<LayeredSurface>,
     props: props::Shelf,
@@ -712,12 +729,12 @@ unsafe extern "system" fn wnd_proc(
         (*APP).pending = tray::menu(
             hwnd,
             tray::MenuState {
+                updating: (*APP).updating,
                 mask: (*APP).mask,
                 mode: (*APP).mode,
                 roam: (*APP).world.roam,
                 click_through: (*APP).click_through,
-                can_join: (*APP).world.can_join_nap(),
-                nearby: (*APP).world.neighbouring_count(),
+                bars_only: (*APP).bars_only,
                 snap,
             },
         );
@@ -735,6 +752,9 @@ unsafe extern "system" fn wnd_proc(
             WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_RBUTTONUP => return 0,
             _ => {}
         }
+    }
+    if msg == WM_LBUTTONDOWN {
+        (*APP).quota_close = true;
     }
     if hwnd == (*APP).hab_surface.hwnd && msg == WM_LBUTTONDOWN {
         props::toggle();
@@ -815,6 +835,18 @@ unsafe extern "system" fn wnd_proc(
             PostQuitMessage(0);
             0
         }
+        WM_RBUTTONUP => {
+            if let Some(id) = find_mascot_by_hwnd(state, hwnd) {
+                let mut pt = Point::default();
+                if GetCursorPos(&mut pt) != 0 {
+                    let key = state.world.mascots[id].species as usize;
+                    state.quota_request = (key != 5)
+                        .then(|| (key, pt, matches!(key, 1..=4) && GetAsyncKeyState(0x12) < 0));
+                    state.quota_close = key == 5;
+                }
+            }
+            0
+        }
         WM_DESTROY => {
             if hwnd == state.surfaces[0].hwnd {
                 PostQuitMessage(0);
@@ -887,6 +919,9 @@ fn fullscreen_bounds() {
     assert!(covers(-1, -1, 1922, 1082, 1920, 1080));
 }
 fn main() {
+    if !updater::wait_for_previous() {
+        return;
+    }
     unsafe {
         // Raise Windows timer resolution to 1ms so 60Hz ticks don't jitter (15ms/31ms)
         let first = tray::first();
@@ -917,13 +952,7 @@ fn main() {
         let mut det = detector::Detector::new();
         let ai_shared = Arc::new(Mutex::new(det.poll()));
         let bg_ai = ai_shared.clone();
-        thread::spawn(move || loop {
-            thread::sleep(Duration::from_millis(2000));
-            let snap = det.poll();
-            if let Ok(mut g) = bg_ai.lock() {
-                *g = snap;
-            }
-        });
+        thread::spawn(move || status::run(det, bg_ai));
 
         let class_name = wide("AiWinPetLayeredV2");
         let h_inst = GetModuleHandleW(null());
@@ -1000,6 +1029,10 @@ fn main() {
             mask: 63,
             pending: 0,
             mode: tray::read_option("LayerMode", 0).min(2),
+            updating: false,
+            quota_request: None,
+            quota_close: false,
+            bars_only: tray::read_option("QuotaBars", 0) == 1,
             topmost: false,
             click_through,
             world,
@@ -1022,19 +1055,14 @@ fn main() {
             drag_vy: 0.0,
             ai_shared,
         });
-        let mut card = card::Card::new(owner);
+        let mut updates = updater::Updater::default();
+        let mut panel = quota::Panel::new(class_name.as_ptr(), h_inst, px);
         APP = Box::into_raw(boxed);
         (*APP).topmost = desired((*APP).mode);
         let mut check = Instant::now();
-
         #[cfg(test)]
         {
-            assert!(passthrough::set(false, &mut card));
-            assert!(!card.hwnd_for_test().is_null());
-            card.show_at(Point { x: 300, y: 300 }, 1920);
-            assert_ne!(IsWindowVisible(card.hwnd_for_test()), 0);
-            card.hide();
-            assert_eq!(IsWindowVisible(card.hwnd_for_test()), 0);
+            assert!(passthrough::set(false));
             for mask in [63, 0, 16, 32, 63] {
                 arrange(mask);
                 for top in [true, false] {
@@ -1062,7 +1090,8 @@ fn main() {
             sync_all_windows(&mut *APP);
             props::exercise();
             props::exercise_stacks();
-            passthrough::exercise(&mut card);
+            passthrough::exercise();
+            panel.exercise();
             assert_eq!(wnd_proc(owner, 0x806e, 4, 1), 1);
             assert_eq!(wnd_proc(owner, 0x806e, 9, 1), 0);
             assert_eq!((&(*APP).world.jobs)[4].unwrap().0, 1);
@@ -1085,7 +1114,15 @@ fn main() {
             if quit {
                 break;
             }
+            if updates.poll() {
+                break;
+            }
+            (*APP).updating = updates.busy();
             let command = std::mem::take(&mut (*APP).pending);
+            if command != 0 {
+                panel.close();
+                (*APP).quota_request = None;
+            }
             match command {
                 1..=8 => {
                     let mask = match command {
@@ -1119,19 +1156,15 @@ fn main() {
                         tray::warn("活动范围仅本次有效。");
                     }
                 }
-                19 => (*APP).world.leisure_show(),
-                20..=23 => {
-                    (*APP).world.request_pair((command - 20) as usize);
-                }
-                31..=32 => {
-                    (*APP).world.relay((command - 28) as usize, true);
-                }
-                24..=30 => {
-                    (*APP).world.sleep_group((command - 24) as usize, true);
+                34 | 35 => {
+                    (*APP).bars_only = command == 35;
+                    if !tray::save_option("QuotaBars", (*APP).bars_only as u32) {
+                        tray::warn("本次设置已生效，但无法保存到下次启动。");
+                    }
                 }
                 33 => {
                     let enabled = !(*APP).click_through;
-                    if passthrough::set(enabled, &mut card) {
+                    if passthrough::set(enabled) {
                         if !tray::save_option("ClickThrough", enabled as u32) {
                             tray::warn("防遮挡模式仅本次有效。");
                         }
@@ -1139,7 +1172,10 @@ fn main() {
                         tray::warn("防遮挡模式切换失败，已尝试恢复原设置。");
                     }
                 }
-                14 => (*APP).world.showcase(),
+                36 => {
+                    updates.check();
+                    (*APP).updating = true;
+                }
                 15 => tray::about(),
                 9 => tray::toggle_startup(),
                 10 => break,
@@ -1158,7 +1194,8 @@ fn main() {
                     && (*APP).dragging_id.is_none()
                     && (*APP).props.drag.is_none())
             {
-                card.hide();
+                panel.close();
+                (*APP).quota_request = None;
                 MsgWaitForMultipleObjectsEx(0, null(), 400, 0x04ff, 4);
                 continue;
             }
@@ -1192,9 +1229,10 @@ fn main() {
             }
             props::release_outside();
             tick_frame(&mut *APP);
-            card.update(&*APP);
+            panel.update(&mut *APP);
         }
 
+        panel.cleanup();
         (*APP).tray.remove();
         for s in &(*APP).surfaces {
             s.cleanup();

@@ -29,22 +29,11 @@ impl World {
             })
     }
 
-    pub fn neighbouring_count(&self) -> usize {
-        let mut ids: Vec<_> = (0..self.mascots.len())
-            .filter(|&i| self.castable(i, true))
-            .collect();
-        ids.sort_by(|&a, &b| self.mascots[a].cx.total_cmp(&self.mascots[b].cx));
-        ids.chunk_by(|&a, &b| self.neighbour(a, b))
-            .map(|c| c.len())
-            .max()
-            .unwrap_or(0)
-    }
-
-    fn quiet_pair(&self, a: usize, b: usize) -> bool {
+    pub(super) fn quiet_pair(&self, a: usize, b: usize) -> bool {
         self.neighbour(a, b) && self.mascots[a].routine.cooldown[b] <= self.now_ms
     }
 
-    fn remember_meeting(&mut self, a: usize, b: usize) {
+    pub(super) fn remember_meeting(&mut self, a: usize, b: usize) {
         let again = self.now_ms + self.rng.range(42000., 96000.) as f64;
         self.mascots[a].routine.cooldown[b] = again;
         self.mascots[b].routine.cooldown[a] = again;
@@ -83,6 +72,7 @@ impl World {
         }
     }
 
+    #[cfg(test)]
     pub fn request_pair(&mut self, kind: usize) {
         self.defer_theater();
         if kind == 2 {
@@ -123,7 +113,7 @@ impl World {
             0 => (
                 "talk",
                 5200. * (2 + self.rng.next_u64() % 3) as f64,
-                (self.rng.next_u64() % 12) as i32,
+                (self.rng.next_u64() % 80) as i32,
             ),
             1 => (
                 "play",
@@ -255,6 +245,10 @@ impl World {
         self.mascots[id].routine.notice_at = self.now_ms + next as f64;
         if walking && self.join_in_passing(id) {
             return true;
+        }
+        // Don't stop for a chat while passing through a third pet.
+        if walking && !self.clear_to_stop(id) {
+            return false;
         }
         let near = (0..self.mascots.len()).filter(|&j| self.quiet_pair(id, j));
         let friend = near.clone().find(|&j| {

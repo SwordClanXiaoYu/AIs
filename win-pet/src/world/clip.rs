@@ -72,7 +72,7 @@ impl World {
         }
         m.clip_start_tick = self.tick;
         m.clip_start_ms = now;
-        m.clip_param = if matches!(pose, "book" | "paper") {
+        m.clip_param = if matches!(pose, "book" | "paper" | "sketch") {
             Some((self.rng.next_u64() % 9) as i32)
         } else {
             None

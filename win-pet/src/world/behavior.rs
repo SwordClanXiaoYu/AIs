@@ -4,7 +4,8 @@
 use super::{leisure, Clip, Rng, Species, State, World};
 
 const EGGS: [&str; 4] = ["onFire", "cheerSticks", "rickroll", "siren"];
-const DAILY_CLAWD: [&str; 10] = [
+const DAILY_CLAWD: [&str; 11] = [
+    "nightSip",
     "polish",
     "eat",
     "stretch",
@@ -102,6 +103,9 @@ impl World {
             Some("hand") => "享受摸摸",
             Some("book") => "正在看书",
             Some("paper") => "正在读报",
+            Some("listen") => "戴着耳机听歌",
+            Some("bubbles") => "吹泡泡",
+            Some("sketch") => "画小画",
             Some("game") => "游戏时间",
             Some("water") => "喝口水",
             Some("roll") => "打个滚",
@@ -117,6 +121,9 @@ impl World {
             "walk" => self.rng.range(8000., 16000.) as f64,
             "book" => self.rng.range(90000., 210000.) as f64,
             "paper" => self.rng.range(55000., 125000.) as f64,
+            "listen" => self.rng.range(48000., 100000.) as f64,
+            "bubbles" => self.rng.range(16000., 35000.) as f64,
+            "sketch" => self.rng.range(37000., 83000.) as f64,
             "game" => self.rng.range(24000., 54000.) as f64,
             "water" => self.rng.range(5100., 9100.) as f64,
             "roll" => 1600. * (3 + self.rng.next_u64() % 3) as f64,
@@ -128,23 +135,19 @@ impl World {
         }
     }
 
-    pub fn leisure_show(&mut self) {
-        self.defer_theater();
-        for id in 0..self.mascots.len() {
-            if self.castable(id, true) {
-                let pose = leisure::SOLO[(id + self.theater_cursor) % leisure::SOLO.len()];
-                let span = self.duration(pose);
-                self.start_clip(id, Clip::new(pose, span));
-            }
-        }
-        self.theater_cursor += 1;
-    }
-
     fn quiet_or_free(&self, id: usize) -> bool {
-        matches!(self.state(id), State::Idle | State::Task | State::Rest)
+        let m = &self.mascots[id];
+        // A settled tower does not keep unrelated neighbours from playing.
+        (!m.dragging
+            && !m.ballistic
+            && m.pat.is_none()
+            && m.seq.is_empty()
+            && m.override_pose.is_none()
+            && (m.stacked_on.is_some() || self.has_rider(id)))
+            || matches!(self.state(id), State::Idle | State::Task | State::Rest)
             || matches!(
                 self.mascots[id].override_pose,
-                Some("book" | "paper" | "peek")
+                Some("book" | "paper" | "peek" | "listen" | "sketch" | "bubbles")
             )
     }
 
@@ -181,6 +184,9 @@ impl World {
 
     fn choose_activity(&mut self, target: usize) {
         let choice = self.rng.f32();
+        if (0.32..0.47).contains(&choice) && self.try_visit(target) {
+            return;
+        }
         if (0.16..0.23).contains(&choice) {
             let count = 3 + self.rng.next_u64() as usize % 2;
             if self.relay(count, false) {
@@ -207,14 +213,14 @@ impl World {
         let mut clip = if choice < 0.56 {
             "walk"
         } else if choice < 0.81 {
-            leisure::SOLO[self.rng.next_u64() as usize % 5]
+            leisure::SOLO[self.rng.next_u64() as usize % leisure::SOLO.len()]
         } else {
             pool[(self.rng.next_u64() as usize) % pool.len()]
         };
         if self.mascots[target].routine.last_idle == Some(clip) {
-            let offset = self.rng.next_u64() as usize % 5;
-            clip = (0..5)
-                .map(|i| leisure::SOLO[(offset + i) % 5])
+            let offset = self.rng.next_u64() as usize % leisure::SOLO.len();
+            clip = (0..leisure::SOLO.len())
+                .map(|i| leisure::SOLO[(offset + i) % leisure::SOLO.len()])
                 .find(|&p| Some(p) != self.mascots[target].routine.last_idle)
                 .unwrap();
         }
@@ -258,5 +264,56 @@ mod tests {
             independent |= w.mascots[1..].iter().any(|m| m.override_pose.is_some());
         }
         assert!(independent);
+    }
+}
+
+#[test]
+fn hobbies_render_across_species_and_do_not_interrupt_sleep() {
+    for pose in leisure::HOBBIES {
+        let mut w = World::new(0, 0, 1920, 1080, 3, 12);
+        for i in 0..6 {
+            w.start_clip(i, Clip::new(pose, 16000.));
+        }
+        for t in 0..90 {
+            w.now_ms = t as f64 * 100.;
+            w.tick = t;
+            w.update_render_buffers();
+            for m in &w.mascots {
+                assert_eq!(m.override_pose, Some(pose));
+                assert!(m.buf.iter().any(|&p| p != 0));
+            }
+        }
+    }
+    let mut w = World::new(0, 0, 1920, 1080, 3, 12);
+    assert!(w.sleep_group(5, true));
+    w.think();
+    assert!(w
+        .mascots
+        .iter()
+        .all(|m| m.nap.is_some() && m.override_pose.is_none()));
+}
+
+#[test]
+fn idle_choices_reach_all_hobbies_and_signature_poses() {
+    let mut w = World::new(0, 0, 1920, 1080, 3, 12);
+    w.rng.0 = 87342;
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..500 {
+        for id in 0..6 {
+            w.choose_activity(id);
+            if let Some(pose) = w.mascots[id].override_pose {
+                seen.insert(pose);
+            }
+        }
+    }
+    for pose in leisure::HOBBIES.into_iter().chain([
+        "nightSip",
+        "chaseDot",
+        "dragonFlame",
+        "whaleSpout",
+        "plant",
+        "drift",
+    ]) {
+        assert!(seen.contains(pose), "missing idle animation {pose}");
     }
 }

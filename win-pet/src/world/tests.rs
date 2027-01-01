@@ -262,3 +262,85 @@ fn show_all() {
 }
 
 mod towers;
+
+#[test]
+fn desk_actions_stay_above_taskbar() {
+    for px in [3, 4, 6, 8] {
+        let mut w = World::new(15, 25, 1920, 1080, px, 12);
+        let stride = w.canvas_w_px() as usize;
+        for pose in leisure::SOLO.into_iter().chain(["idle", "write"]) {
+            for id in 0..w.mascots.len() {
+                w.start_clip(id, Clip::new(pose, 60000.));
+                w.mascots[id].clip_param = Some(0);
+            }
+            let ticks = match pose {
+                "book" | "paper" => 76,
+                "sketch" => 82,
+                "bubbles" => 44,
+                "listen" => 33,
+                "roll" => 16,
+                _ => 12,
+            };
+            for tick in 0..ticks {
+                w.tick += 1;
+                w.now_ms += 100.;
+                w.update_render_buffers();
+                for m in &w.mascots {
+                    let (_, top) = w.mascot_win_pos(m.id, 0.);
+                    let cut = (w.work_top + w.work_h - top) as usize * stride;
+                    assert!(
+                        m.buf[cut..].iter().all(|&v| v >> 24 == 0),
+                        "{pose} {:?} tick {tick} px {px}",
+                        m.species
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn dsh_wakes_only_whale_and_responds_to_dispatch() {
+    use crate::detector::Activity::*;
+    let mut w = World::new(0, 0, 1920, 1080, 4, 12);
+    w.select(0b111100);
+    assert!(w.sleep_group(5, true));
+    w.now_ms = 43000.;
+    w.move_sleepers();
+    let whale = w
+        .mascots
+        .iter()
+        .position(|m| m.species == Species::Whale)
+        .unwrap();
+    let mut s = AiSnapshot::default();
+    s.status[3] = Recent;
+    w.apply_ai_snapshot(&s);
+    assert_eq!(w.resolve_pose(whale).0, "whaleSpout");
+    for i in 0..4 {
+        assert_eq!(w.sleeping(i), i != whale);
+    }
+    w.now_ms += 5000.;
+    w.move_sleepers();
+    w.step_anim_tick();
+    w.apply_ai_snapshot(&s);
+    // Returning from a shared bed takes several steps before the pen comes out.
+    for _ in 0..240 {
+        if w.resolve_pose(whale).0 == "write" {
+            break;
+        }
+        w.now_ms += 100.;
+        w.move_sleepers();
+        w.step_anim_tick();
+        w.apply_ai_snapshot(&s);
+    }
+    assert_eq!(w.resolve_pose(whale).0, "write");
+    s.status[3] = Waiting;
+    w.apply_ai_snapshot(&s);
+    assert_eq!(w.resolve_pose(whale).0, "peek");
+    w.dispatch(3, 1);
+    assert_eq!(w.resolve_pose(whale).0, "whaleSpout");
+    w.dispatch(3, 3);
+    assert_eq!(w.resolve_pose(whale).0, "worry");
+    w.dispatch(3, 2);
+    assert_eq!(w.mascots[whale].override_pose, Some("happy"));
+}

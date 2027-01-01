@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Reading, dialogue, ball play and other in-place gestures.
 mod goodies;
+mod hobbies;
 pub mod impact;
 pub mod pat;
 pub use goodies::mallet;
-pub const SOLO: [&str; 5] = ["roll", "paper", "book", "water", "game"];
+pub const HOBBIES: [&str; 3] = ["listen", "bubbles", "sketch"];
+pub const SOLO: [&str; 8] = [
+    "roll", "paper", "book", "water", "game", HOBBIES[0], HOBBIES[1], HOBBIES[2],
+];
 pub const FOOD: [&str; 5] = ["cookie", "rice", "steak", "apple", "jerky"];
 pub const PAIRS: [&str; 2] = ["talk", "play"];
 struct Canvas<'a>(&'a mut [u32], usize);
@@ -93,11 +97,17 @@ pub fn draw(buf: &mut [u32], px: i32, action: Action<'_>) {
     let mut c = Canvas(buf, px as usize);
     let beat = (t / 3) % 2;
     match p {
+        "listen" => hobbies::listen(&mut c, t),
+        "sketch" => hobbies::sketch(&mut c, t, variant),
+        "bubbles" => hobbies::bubbles(&mut c, t, left),
         "paper" | "book" => {
-            let y = 25 + i32::from((t + variant as i32) % 49 > 42);
+            // The taskbar starts at row 30. Keep the spine on the desk as
+            // the reader adjusts their grip and turns pages.
+            let y = 23;
+            let grip = i32::from((t + variant as i32) % 49 > 42);
             if p == "paper" {
                 c.stamp(
-                    9,
+                    9 + grip,
                     y,
                     &[
                         "sssssssksssssss",
@@ -111,7 +121,7 @@ pub fn draw(buf: &mut [u32], px: i32, action: Action<'_>) {
                 );
             } else {
                 c.stamp(
-                    10,
+                    10 + grip,
                     y,
                     &[
                         " bbbbb bbbbb ",
@@ -119,8 +129,8 @@ pub fn draw(buf: &mut [u32], px: i32, action: Action<'_>) {
                         "bwssswbwssswb",
                         "bwwwwwbwsswwb",
                         "bwsswwbwwwwwb",
+                        "bwwwwwkwwwwwb",
                         "bbbbbbkbbbbbb",
-                        "      k      ",
                     ],
                 );
             }
@@ -131,27 +141,33 @@ pub fn draw(buf: &mut [u32], px: i32, action: Action<'_>) {
                 if (0..8).contains(&age) {
                     let dx = [0, 1, 2, 4, 6, 7, 8, 9][age as usize];
                     let lift = if (2..6).contains(&age) { 2 } else { 1 };
-                    c.stamp(21 - dx, y - lift, &["sw", "sw", "sw", "sw", "sw", "sw"]);
+                    c.stamp(
+                        21 + grip - dx,
+                        y - lift,
+                        &["sw", "sw", "sw", "sw", "sw", "sw"],
+                    );
                 }
             }
         }
         "water" => {
-            let y = 23 + (t % 12 - 6).abs() / 2;
+            let down = (t % 12 - 6).abs() / 2;
+            let y = 22 + down.min(2);
+            let x = 18 + down;
             c.stamp(
-                18,
+                x,
                 y,
                 &[
                     "wwwwww ", "w    ww", "wbbbbwb", "wbwb bww", "wbbbbww", "swwwws ",
                 ],
             );
             if t % 12 < 6 {
-                c.stamp(20, y + 2, &["w    w", "wbbbbw"]);
+                c.stamp(x + 2, y + 2, &["w    w", "wbbbbw"]);
             }
         }
         "game" => {
             c.stamp(
                 10,
-                25 + beat,
+                24 + beat,
                 &[
                     " kkkkkkkkkkk ",
                     "kkkskkkkkykkk",
@@ -160,7 +176,7 @@ pub fn draw(buf: &mut [u32], px: i32, action: Action<'_>) {
                     "kkk       kkk",
                 ],
             );
-            c.stamp(19 + beat, 26 + beat, &["w"]);
+            c.stamp(19 + beat, 25 + beat, &["w"]);
             c.stamp(
                 12 + beat,
                 14 - beat,
@@ -193,46 +209,69 @@ pub fn draw(buf: &mut [u32], px: i32, action: Action<'_>) {
                 if age >= 24 {
                     return;
                 }
-                c.stamp(15, 15, &["w"]);
-                if age < 2 {
+                let topic = (variant + turn as usize / 2 * 3) % 10;
+                let style = (variant / 10 + turn as usize) % 4;
+                let tail = if left { 1 } else { -1 };
+                let size = age.min((24 - age) * 2);
+                c.stamp(17 + tail * 3, 15, &["w"]);
+                if size < 2 {
                     return;
                 }
-                c.stamp(16, 12, &["ww", "ss"]);
-                if age < 4 {
+                c.stamp(16 + tail * 2, 13, &["ww", "ss"]);
+                if size < 4 {
                     return;
                 }
-                if age < 8 {
-                    let r = age - 3;
-                    for j in -r..=r {
-                        for i in -2 * r..=2 * r {
-                            if i * i + 4 * j * j <= 4 * r * r {
-                                c.stamp(17 + i, 8 + j, &["w"]);
-                            }
-                        }
+                // Each scanline has its own half-width. Grow from the tail and
+                // use the neighbouring rows to outline the stepped corners.
+                let (rows, edge, fill) = match style {
+                    0 => (
+                        [3, 7, 8, 10, 10, 10, 10, 9, 8, 6, 3],
+                        0xff8d9fc9,
+                        0xffeffaff,
+                    ),
+                    1 => (
+                        [7, 9, 10, 10, 10, 10, 10, 10, 10, 9, 7],
+                        0xff6dbfa9,
+                        0xffe4fff1,
+                    ),
+                    2 => (
+                        [5, 8, 10, 9, 10, 11, 10, 9, 10, 8, 5],
+                        0xffdf9362,
+                        0xfffff6d5,
+                    ),
+                    _ => (
+                        [4, 7, 9, 10, 10, 10, 10, 10, 9, 7, 4],
+                        0xffcc87ac,
+                        0xffffe9f1,
+                    ),
+                };
+                let scale = size.min(8) - 3;
+                for (i, &r) in rows.iter().enumerate() {
+                    let y = 11 + (i as i32 - 10) * scale / 5;
+                    let inner = if i == 0 || i == 10 {
+                        0
+                    } else {
+                        rows[i - 1].min(rows[i + 1]).min(r - 1)
+                    };
+                    for x in -r * scale / 5..=r * scale / 5 {
+                        let ink = if x.abs() > inner * scale / 5 || inner == 0 {
+                            edge
+                        } else {
+                            fill
+                        };
+                        c.block(17 + x, y, ink);
                     }
+                }
+                if size < 9 {
                     return;
                 }
-                c.stamp(
-                    7,
-                    1,
-                    &[
-                        "      ssss  sss     ",
-                        "   ssswwwwsswwwss   ",
-                        "  swwwwwwwwwwwwwws  ",
-                        " swwwwwwwwwwwwwwwws ",
-                        "swwwwwwwwwwwwwwwwwws",
-                        "swwwwwwwwwwwwwwwwwws",
-                        "swwwwwwwwwwwwwwwwwws",
-                        " swwwwwwwwwwwwwwwws ",
-                        "  swwwwwwwwwwwwwws  ",
-                        "   ssswwwsswwwwss   ",
-                        "      sss  ssss     ",
-                    ],
-                );
-                if age < 10 {
-                    return;
+                if style == 0 {
+                    c.stamp(10, 0, &["  sss   sss", " swwwssswwws", "swwwwwwwwwwws"]);
                 }
-                let words: [&[&str]; 12] = [
+                if age % 8 < 4 {
+                    c.stamp(28, 2, &[" y ", "ywy", " y "]);
+                }
+                let words: &[&[&str]] = &[
                     &[
                         " kk  kk  kk ",
                         "k k k  k k k",
@@ -262,11 +301,11 @@ pub fn draw(buf: &mut [u32], px: i32, action: Action<'_>) {
                         "  r     r  ",
                     ],
                     &[
-                        "kkk  k  kkk",
-                        "  k  k    k",
-                        " k  k    k ",
-                        "k   k   k  ",
-                        "kkk k   kkk",
+                        "      ppppp",
+                        "         p ",
+                        " kkk    p  ",
+                        "  k    p   ",
+                        " kkk  ppppp",
                     ],
                     &[
                         " k       k ",
@@ -305,8 +344,72 @@ pub fn draw(buf: &mut [u32], px: i32, action: Action<'_>) {
                         "           ",
                         "  kkkkkkk  ",
                     ],
+                    &[
+                        "  yy    y  ",
+                        " yy    yyy ",
+                        " yy     y  ",
+                        " yyy  y    ",
+                        "  yyyy     ",
+                    ],
+                    &[
+                        "   gggg   ",
+                        "  g   g   ",
+                        " grr  grr ",
+                        "rrwrr rrwr",
+                        " rrr  rrr ",
+                    ],
+                    &[
+                        "  pppp   ",
+                        "  p  p  b",
+                        "  p  p   ",
+                        "ppp bb   ",
+                        "pp  bb   ",
+                    ],
+                    &[
+                        "  s  s   ",
+                        " s  s    ",
+                        " ooooooo ",
+                        " owwwo o ",
+                        "  ooooo  ",
+                    ],
+                    &[
+                        " k     k ",
+                        "kkk   kkk",
+                        "k kkkkk k",
+                        "k b   b k",
+                        " kkkrkkk ",
+                    ],
+                    &[
+                        "  r    r  ",
+                        "  rr  rr  ",
+                        "   rrrr   ",
+                        "  rr  rr  ",
+                        "  r    r  ",
+                    ],
+                    &[
+                        " ggg  ggg ",
+                        "  gggggg  ",
+                        "    gg    ",
+                        "   oooo   ",
+                        "    oo    ",
+                    ],
+                    &["   y   ", "  yyy  ", "yyyyyyy", " yyyyy ", " yy yy "],
                 ];
-                let row = words[(variant + turn as usize * 5) % words.len()];
+                // Keep each reply related to the question, even across variant changes.
+                let pairs = [
+                    (0, 1),
+                    (2, 16),
+                    (7, 13),
+                    (9, 11),
+                    (12, 4),
+                    (14, 3),
+                    (6, 15),
+                    (10, 17),
+                    (18, 19),
+                    (8, 5),
+                ];
+                let (ask, reply) = pairs[topic];
+                let row = words[if turn % 2 == 0 { ask } else { reply }];
                 c.stamp(17 - row[0].len() as i32 / 2, 4, row);
             }
         }
@@ -419,4 +522,55 @@ pub fn shelf(px: i32, food: &str, drag: Option<&str>) -> Vec<u32> {
         pat::icon(&mut out, px, drag.is_some());
     }
     out
+}
+
+#[test]
+fn talk_bubbles_alternate_and_fit() {
+    for variant in 0..80 {
+        for tick in 0..52 {
+            let mut buf = [0; 34 * 34];
+            for left in [true, false] {
+                draw(
+                    &mut buf,
+                    1,
+                    Action {
+                        pose: "talk",
+                        tick,
+                        time: 0.,
+                        left,
+                        variant,
+                        friend_gap: Some(20.),
+                    },
+                );
+                assert_eq!(
+                    buf.iter().any(|&v| v != 0),
+                    left == (tick >= 26) && tick % 26 < 24
+                );
+                buf.fill(0);
+            }
+        }
+    }
+}
+
+// A pair of tiny tucked paws follows the belly through a sleepy turn.
+// Keep them below the eyelids, even on the shortest sprites.
+pub fn sleepy_paws(buf: &mut [u32], px: i32, paw: i32) {
+    let p = px as usize;
+    let tint = buf[(27 * 34 * p + 17) * p];
+    if tint >> 24 != 255 {
+        return;
+    }
+    let shadow = 0xff000000 | (((tint & 0xfcfcfc) >> 2) * 3);
+    let light = 0xff000000 | (((tint & 0xfefefe) >> 1) + 0x7f7f7f);
+    let mut c = Canvas(buf, p);
+    let dx = paw.signum();
+    let up = paw.abs();
+    for i in [0, 1] {
+        let x = 16 + dx * (if i == 0 { 1 } else { -4 }) + dx * (4 - up) / 2;
+        let y = 28 - (up - 1) / 2 + i;
+        for j in 0..3 {
+            c.block(x + j, y, if j == 1 { light } else { tint });
+            c.block(x + j, y + 1, shadow);
+        }
+    }
 }

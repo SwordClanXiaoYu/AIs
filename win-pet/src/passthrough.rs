@@ -25,10 +25,9 @@ unsafe fn apply(hwnd: Hwnd, enabled: bool) -> bool {
     actual & WS_EX_LAYERED != 0 && (actual & WS_EX_TRANSPARENT != 0) == enabled
 }
 
-pub(super) unsafe fn set(enabled: bool, card: &mut card::Card) -> bool {
+pub(super) unsafe fn set(enabled: bool) -> bool {
     let previous = (*APP).click_through;
     if enabled {
-        card.hide();
         props::close();
         if let Some(id) = (*APP).dragging_id.take() {
             ReleaseCapture();
@@ -55,7 +54,7 @@ pub(super) unsafe fn set(enabled: bool, card: &mut card::Card) -> bool {
 }
 
 #[cfg(test)]
-pub(super) unsafe fn exercise(card: &mut card::Card) {
+pub(super) unsafe fn exercise() {
     #[link(name = "user32")]
     extern "system" {
         fn WindowFromPoint(pt: Point) -> Hwnd;
@@ -77,10 +76,8 @@ pub(super) unsafe fn exercise(card: &mut card::Card) {
     let before = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
     for _ in 0..2 {
         props::toggle();
-        card.show_at(pt, (*APP).world.work_w);
         assert_ne!(IsWindowVisible((*APP).props.surface.hwnd), 0);
-        assert!(set(true, card));
-        assert_eq!(IsWindowVisible(card.hwnd_for_test()), 0);
+        assert!(set(true));
         assert_eq!(IsWindowVisible((*APP).props.surface.hwnd), 0);
         assert_eq!(wnd_proc(hwnd, WM_NCHITTEST, 0, l), HTTRANSPARENT);
         assert_ne!(where_is(), hwnd);
@@ -99,17 +96,17 @@ pub(super) unsafe fn exercise(card: &mut card::Card) {
                 0
             );
         }
-        assert!(set(false, card));
+        assert!(set(false));
         assert_eq!(GetWindowLongW(hwnd, GWL_EXSTYLE) as u32, before);
         assert_eq!(where_is(), hwnd);
         assert_eq!(wnd_proc(hwnd, WM_NCHITTEST, 0, l), HTCLIENT);
     }
-    assert!(set(true, card));
+    assert!(set(true));
     arrange(0);
     arrange(63);
     assert!(set_layer(false));
     assert!(set_layer(true));
     assert_ne!(where_is(), hwnd);
-    assert!(set(false, card));
+    assert!(set(false));
     assert_eq!(where_is(), hwnd);
 }

@@ -175,6 +175,7 @@ impl World {
             }
         }
         self.move_sleepers();
+        self.move_visits();
         self.breath_t += dt * 0.0013;
 
         // Smooth lantern breath update (~8Hz keeps DWM traffic minimal and glow smooth)
@@ -194,7 +195,10 @@ impl World {
 
         let mut landed_any = false;
         for i in 0..n {
-            if !self.mascots[i].ballistic || self.mascots[i].dragging {
+            if !self.mascots[i].ballistic
+                || self.mascots[i].dragging
+                || self.mascots[i].visit.is_some()
+            {
                 continue;
             }
 
@@ -379,7 +383,7 @@ impl World {
 
     /// A stack has one support at each level. Stop an interpolated walk at
     /// contact but remember its destination. Carrying never launches a rider.
-    fn attach(&mut self, rider: usize, holder: usize) {
+    pub(super) fn attach(&mut self, rider: usize, holder: usize) {
         let root = self.tower_root(holder);
         let x = self.displayed_cx(root);
         let base = &mut self.mascots[root];
@@ -398,7 +402,7 @@ impl World {
         let m = &mut self.mascots[rider];
         m.stacked_on = Some(holder);
         m.rise = None;
-        m.perch_until_ms = 0.;
+        m.visit = None;
         m.return_target_cx = None;
         m.prev_cx = x;
         m.cx = x;
@@ -487,7 +491,7 @@ impl World {
             let fy = self.foot_y_of(r);
             let rcx = self.mascots[r].cx;
             self.mascots[r].stacked_on = None;
-            self.mascots[r].perch_until_ms = 0.0;
+            self.mascots[r].visit = None;
             self.reset_motion(r, false, false);
             self.mascots[r].cx = rcx;
             self.mascots[r].y = fy;
@@ -497,7 +501,7 @@ impl World {
             self.mascots[r].vy = 0.65 * self.scale();
         }
         self.mascots[pulled].stacked_on = None;
-        self.mascots[pulled].perch_until_ms = 0.0;
+        self.mascots[pulled].visit = None;
     }
 
     fn dismount_riders_side_hop(&mut self, base: usize) {
@@ -515,7 +519,7 @@ impl World {
             .collect();
         for (i, (rid, fy, rcx)) in snaps.into_iter().enumerate() {
             self.mascots[rid].stacked_on = None;
-            self.mascots[rid].perch_until_ms = 0.0;
+            self.mascots[rid].visit = None;
             self.reset_motion(rid, false, false);
             self.mascots[rid].cx = rcx;
             self.mascots[rid].y = fy;

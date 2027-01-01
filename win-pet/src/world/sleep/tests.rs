@@ -449,6 +449,7 @@ fn a_sleeper_clears_the_neighbour_before_landing() {
                 travel: 460.,
                 wake: 100000.,
                 phase: 0.,
+                dream: dream::Dream::new(60000.),
                 cuddle: true,
             };
             for t in 0..=460 {
@@ -459,4 +460,117 @@ fn a_sleeper_clears_the_neighbour_before_landing() {
             }
         }
     }
+}
+
+#[test]
+fn local_codex_wakes_without_a_dispatch_or_status_edge() {
+    let mut w = settled(63, 4);
+    let mut snap = AiSnapshot::default();
+    let key = Species::Dragon as usize;
+    snap.status[key] = Activity::Recent;
+    w.snapshot = snap;
+    w.apply_ai_snapshot(&snap);
+    advance(&mut w, 60);
+    for m in &w.mascots {
+        assert_eq!(w.sleeping(m.id), m.species != Species::Dragon);
+    }
+}
+
+#[test]
+fn sleeping_neighbours_lean_in_and_release() {
+    let mut w = settled(3, 4);
+    let (a, b) = (w.cuddle(0), w.cuddle(1));
+    assert!(a.0 > 0 && b.0 > 0 && a.1 * b.1 < 0);
+    w.pluck(1);
+    assert_eq!(w.cuddle(0), (0, 0));
+    assert!(w.sleeping(0));
+}
+
+#[test]
+fn closed_eyes_stay_pixel_perfect_while_nestled() {
+    use crate::atlas_data::{CHAR_EYE, PALETTES_ARGB};
+    for px in [3, 4, 6, 8] {
+        let mut w = settled(63, px);
+        w.hab_mode = "none";
+        for m in &mut w.mascots {
+            m.nap.as_mut().unwrap().dream = dream::Dream::new(43000. + 5000. * m.id as f64);
+        }
+        for t in 0..150 {
+            w.now_ms = 43000. + 200. * t as f64;
+            w.move_sleepers();
+            w.update_render_buffers();
+            for m in &w.mascots {
+                let ink = match m.species {
+                    Species::Buddy | Species::Fish => {
+                        crate::friends::color(b'd', m.species == Species::Fish)
+                    }
+                    sp => PALETTES_ARGB[sp.palette_idx()][CHAR_EYE as usize - 1],
+                };
+                let stride = 34 * px;
+                let mut rows = Vec::new();
+                for row in m.buf.chunks(stride as usize) {
+                    let xs: Vec<_> = row
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(x, &v)| (v == ink).then_some(x))
+                        .collect();
+                    if !xs.is_empty() {
+                        rows.push(xs);
+                    }
+                }
+                assert_eq!(rows.len(), px as usize, "{:?} at {t}", m.species);
+                assert!(
+                    rows.iter()
+                        .all(|row| row == &rows[0] && row.len() == 4 * px as usize),
+                    "{:?} at {t}",
+                    m.species
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn dreaming_keeps_beds_and_wake_times_even_if_a_friend_leaves() {
+    for pluck in [false, true] {
+        let mut w = settled(3, 4);
+        for m in &mut w.mascots {
+            m.nap.as_mut().unwrap().dream = dream::Dream::new(43000.);
+        }
+        let original = w.mascots[0].nap.unwrap();
+        w.move_sleepers();
+        w.now_ms += 900.;
+        w.move_sleepers();
+        assert!(w.dream_pose(0).0 > 0);
+        assert_eq!(w.dream_pose(1), (0, 0, false, 0));
+        w.now_ms += 1200.;
+        w.move_sleepers();
+        assert_eq!(w.rest_symbol(0), Some("heart"));
+        let dx = w.mascots[1].cx - w.mascots[0].cx;
+        assert!(w.dream_pose(0).1 as f32 * dx > 0.);
+        if pluck {
+            w.pluck(1);
+            w.move_sleepers();
+            assert_eq!(w.dream_pose(0).1, 0);
+        }
+        w.now_ms += 2800.;
+        w.move_sleepers();
+        assert_eq!(w.dream_pose(0), (0, 0, true, 0));
+        let n = w.mascots[0].nap.unwrap();
+        assert_eq!((n.bed, n.wake), (original.bed, original.wake));
+        assert!(w.sleeping(0));
+    }
+}
+#[test]
+fn solo_turn_is_quiet() {
+    let mut w = world(1, 4);
+    assert!(w.sleep_group(0, true));
+    w.now_ms = 43000.;
+    w.mascots[0].nap.as_mut().unwrap().dream = dream::Dream::new(w.now_ms);
+    w.move_sleepers();
+    w.now_ms += 2300.;
+    w.move_sleepers();
+    assert_ne!(w.rest_symbol(0), Some("heart"));
+    assert!(w.dream_pose(0).2);
+    assert!(w.sleeping(0));
 }

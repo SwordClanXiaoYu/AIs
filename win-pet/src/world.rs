@@ -24,8 +24,10 @@ mod physics;
 mod render;
 mod sleep;
 mod social;
+mod spacing;
 #[cfg(test)]
 mod tests;
+mod visits;
 use behavior::Routine;
 use clip::Clip;
 use sleep::Nap;
@@ -104,7 +106,7 @@ pub struct Mascot {
     pub woke_on_down: bool,
 
     pub stacked_on: Option<usize>,
-    pub perch_until_ms: f64,
+    visit: Option<visits::Visit>,
     contact: Option<contact::Profile>,
     rise: Option<i32>,
     nap: Option<Nap>,
@@ -195,7 +197,7 @@ impl Mascot {
             sleep_due: rng.range(75000., 250000.) as f64,
             woke_on_down: false,
             stacked_on: None,
-            perch_until_ms: 0.0,
+            visit: None,
             contact: None,
             rise: None,
             nap: None,
@@ -282,7 +284,6 @@ pub struct World {
     pub jobs: [Option<(u8, std::time::Instant)>; 5],
     next_nap_check: f64,
     pub theater_next_ms: f64,
-    pub theater_cursor: usize,
     next_bump_ms: f64,
     pub chroma_cat: bool,
     pub chroma_phase: f32,
@@ -351,7 +352,6 @@ impl World {
             jobs: [None; 5],
             next_nap_check: 0.,
             theater_next_ms: 3800.0,
-            theater_cursor: 0,
             next_bump_ms: 0.,
             chroma_cat: false,
             chroma_phase: 0.0,
@@ -448,13 +448,19 @@ impl World {
         self.clamp_cx(right_anchor - id as f32 * spacing)
     }
 
+    // Reserve the decoration on the right before budgeting space for pets.
+    fn roam_right(&self) -> f32 {
+        (self.work_w as f32 - 108. * self.scale()).max(self.bounds_cx().0)
+    }
     fn roam_edge(&self) -> f32 {
-        let (lo, hi) = self.bounds_cx();
+        let (lo, _) = self.bounds_cx();
         if self.roam == 0 {
             return lo;
         }
         (self.work_w as f32 * (1. - 1. / (self.roam + 1) as f32) + lo)
-            .min(hi - 60. * self.scale() * self.mascots.len() as f32)
+            .min(
+                self.roam_right() - spacing::MIN_SPACE * self.px as f32 * self.mascots.len() as f32,
+            )
             .max(lo)
     }
     // Derive the current state from the live motion/clip clocks, never queue stale actions.
@@ -574,6 +580,7 @@ impl World {
 
     fn reset_motion(&mut self, id: usize, keep_pose: bool, keep_seq: bool) {
         let m = &mut self.mascots[id];
+        m.visit = None;
         m.ballistic = false;
         m.gravity_settle = false;
         m.settle_target = None;
@@ -607,50 +614,6 @@ impl World {
 
     pub fn defer_theater(&mut self) {
         self.theater_next_ms = self.theater_next_ms.max(self.now_ms + 1700.);
-    }
-
-    // Walkers use the back lane. Reserve a landing spot without moving any bystander.
-    fn find_stop(&mut self, id: usize) {
-        if self.has_rider(id) || !self.is_free_ground(id) {
-            return;
-        }
-        let x = self.mascots[id].cx;
-        let gap = 51. * self.scale();
-        let lo = self.roam_edge().min(x);
-        let hi = (self.work_w as f32 - 108. * self.scale()).max(lo);
-        let obstacles = self.mascots.iter().filter(|o| {
-            o.id != id
-                && !o.ballistic
-                && !o.dragging
-                && o.stacked_on.is_none()
-                && o.override_pose != Some("walk")
-        });
-        let free = |p: f32| obstacles.clone().all(|o| (o.cx - p).abs() >= gap - 0.1);
-        if free(x) {
-            return;
-        }
-        let target = obstacles
-            .clone()
-            .flat_map(|m| [m.cx - gap, m.cx + gap])
-            .filter(|&p| p >= lo && p <= hi && free(p))
-            .min_by(|a, b| (a - x).abs().total_cmp(&(b - x).abs()));
-        self.mascots[id].return_target_cx = target;
-    }
-    fn yield_home(&mut self, id: usize) {
-        if self.snapshot.status[self.mascots[id].species as usize]
-            == crate::detector::Activity::Recent
-        {
-            for j in 0..self.mascots.len() {
-                if j != id
-                    && self.available(j)
-                    && (self.mascots[j].cx - self.mascots[id].cx).abs() < 50. * self.scale()
-                {
-                    self.find_stop(j);
-                }
-            }
-        } else {
-            self.find_stop(id);
-        }
     }
 
     pub fn depth(&self, id: usize) -> i32 {
@@ -689,6 +652,7 @@ impl World {
             self.mascots[id].prev_cx = x;
         }
     }
+    #[cfg(test)]
     pub fn showcase(&mut self) {
         self.defer_theater();
         for id in 0..self.mascots.len() {
@@ -724,6 +688,7 @@ impl World {
         self.defer_theater();
         self.postpone_sleep(id);
         let (pose, sym) = match event {
+            1 if self.mascots[id].species == Species::Whale => ("whaleSpout", "spark"),
             1 => ("letter", "spark"),
             2 => ("happy", "heart"),
             _ => ("worry", "sweat"),
@@ -755,7 +720,7 @@ impl World {
                     } else {
                         status = match event {
                             1 => Recent,
-                            2 => Idle,
+                            2 => snap.status[idx],
                             _ => Error,
                         };
                     }
@@ -766,18 +731,27 @@ impl World {
             }
             self.streaming |= status == Recent;
 
+            // A job may arrive while a pet is being carried or joining a nap.
+            // Reconcile on every sample, even if the status edge was missed.
+            if status != Idle && self.mascots[id].nap.is_some() {
+                self.wake_one(id);
+            }
             if self.snapshot.status[idx] != status
                 && (idx == 5 || self.jobs[idx].is_none())
                 && self.is_free_ground(id)
             {
                 self.postpone_sleep(id);
                 match status {
+                    Recent if sp == Species::Whale => {
+                        self.start_clip(id, Clip::new("whaleSpout", 1900.).symbol("spark"))
+                    }
                     Recent => {
                         self.start_clip(id, Clip::new("happy", 650.0).symbol("spark"));
                         if !self.has_rider(id) {
                             self.play_seq(id, Self::hop_steps("happy"));
                         }
                     }
+                    Waiting => self.start_clip(id, Clip::new("peek", 800.)),
                     Error => self.start_clip(id, Clip::new("worry", 900.0).symbol("sweat")),
                     Idle => self.start_clip(id, Clip::new("idle", 700.0).symbol("note")),
                 }
@@ -788,7 +762,7 @@ impl World {
             if let Some((event, _)) = job {
                 self.snapshot.status[i] = match event {
                     1 => Recent,
-                    2 => Idle,
+                    2 => snap.status[i],
                     _ => Error,
                 };
             }
@@ -837,7 +811,7 @@ impl World {
             self.chroma_phase = (self.chroma_phase + 1.0 / 12.0).rem_euclid(1.0);
         }
 
-        // Per-actor tick updates: walk, smart 3-min return, auto-perch dismount
+        // Per-actor movement and return to a desk.
         let n = self.mascots.len();
 
         let (lo, hi) = self.bounds_cx();
@@ -868,28 +842,6 @@ impl World {
                 self.mascots[i].sym = None;
             }
 
-            // Auto-perch dismount after ~7.6s
-            if self.mascots[i].stacked_on.is_some()
-                && self.mascots[i].perch_until_ms > 0.0
-                && now >= self.mascots[i].perch_until_ms
-                && !self.mascots[i].dragging
-            {
-                let fy = self.foot_y_of(i);
-                let dir = if self.mascots[i].species == Species::Cat {
-                    1.0
-                } else {
-                    -1.0
-                };
-                self.mascots[i].perch_until_ms = 0.0;
-                self.mascots[i].stacked_on = None;
-                self.reset_motion(i, false, false);
-                self.mascots[i].y = fy;
-                self.mascots[i].ballistic = true;
-                self.mascots[i].vx = dir * 2.8 * s;
-                self.mascots[i].vy = -3.6 * s;
-                continue;
-            }
-
             if self.mascots[i].nap.is_some() {
                 continue;
             }
@@ -900,14 +852,14 @@ impl World {
             if is_free {
                 let home = self.free_desk(i);
                 let dx = home - self.mascots[i].cx;
-                if (self.snapshot.status[self.mascots[i].species as usize]
-                    == crate::detector::Activity::Recent
-                    && dx.abs() > 5. * s
-                    || self.mascots[i].cx < self.roam_edge() - s
-                        && self.mascots[i].cx < home - 5. * s)
-                    && !has_rider
-                {
-                    self.mascots[i].return_target_cx = Some(home);
+                if !has_rider && dx.abs() > 5. * s {
+                    if self.snapshot.status[self.mascots[i].species as usize]
+                        == crate::detector::Activity::Recent
+                    {
+                        self.mascots[i].return_target_cx = Some(home);
+                    } else if self.mascots[i].cx < self.roam_edge() - s && dx > 0. {
+                        self.mascots[i].return_target_cx = Some(self.stop_near(i, home));
+                    }
                 }
                 let has_non_walk_clip = matches!(self.mascots[i].override_pose, Some(p) if p != "walk" && now < self.mascots[i].override_until_ms);
 
@@ -915,11 +867,21 @@ impl World {
                     self.mascots[i].away_idle_ticks = 0;
                 } else if let Some(target) = self.mascots[i].return_target_cx {
                     if !has_non_walk_clip {
+                        // Recheck the last few steps: a pet may have landed here
+                        // since we left. Keep walking in the back lane if so.
+                        let target = if (target - self.mascots[i].cx).abs() <= 6. * s
+                            && !self.space_at(i, target)
+                        {
+                            let next = self.stop_near(i, target);
+                            self.mascots[i].return_target_cx = Some(next);
+                            next
+                        } else {
+                            target
+                        };
                         let rem = target - self.mascots[i].cx;
                         if rem.abs() <= 3.0 * s {
                             self.mascots[i].cx = target;
                             self.mascots[i].return_target_cx = None;
-                            self.yield_home(i);
                             self.mascots[i].away_idle_ticks = 0;
                             if self.mascots[i].override_pose == Some("walk") {
                                 self.mascots[i].override_pose = None;
@@ -950,7 +912,7 @@ impl World {
                 {
                     self.mascots[i].away_idle_ticks += 1;
                     if self.mascots[i].away_idle_ticks >= RETURN_IDLE_TICKS {
-                        self.mascots[i].return_target_cx = Some(home);
+                        self.mascots[i].return_target_cx = Some(self.stop_near(i, home));
                         self.mascots[i].away_idle_ticks = 0;
                     }
                 } else if dx.abs() <= 56.0 * s {
@@ -970,7 +932,7 @@ impl World {
                 if self.mascots[i].cx <= edge + 2. * s {
                     self.mascots[i].patrol_dir = 1.;
                 }
-                let hi = hi.min((self.work_w as f32 - 108. * s).max(lo));
+                let hi = self.roam_right().max(lo);
                 let step = 2.4 * s;
                 let dir = self.mascots[i].patrol_dir;
                 self.mascots[i].cx = (self.mascots[i].cx + dir * step).clamp(lo, hi);
@@ -981,6 +943,7 @@ impl World {
             }
         }
 
+        self.clear_idle_overlaps();
         self.think();
         self.sync_stack();
     }

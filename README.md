@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="update.md"><img alt="本版更新 0.4.0" src="https://img.shields.io/badge/AIs-v0.4.0-98d7ff?style=flat-square"></a>
+  <a href="update.md"><img alt="本版更新 0.4.1" src="https://img.shields.io/badge/AIs-v0.4.1-98d7ff?style=flat-square"></a>
   <img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-86dac4?style=flat-square">
   <a href="#从源码构建"><img alt="Rust 和 Win32" src="https://img.shields.io/badge/Rust-Win32-f5a582?style=flat-square"></a>
   <a href="LICENSE"><img alt="GPL 3.0 only" src="https://img.shields.io/badge/license-GPL--3.0--only-b4a6ed?style=flat-square"></a>
@@ -26,10 +26,18 @@
 ## 把它们请到桌面上
 
 1. 解压 Windows x64 包，把 **AIs.exe** 放进常用目录，双击运行。不用另装 Rust、CC Switch 或 Zhongshu。
-2. 点 Windows 通知区域的 **AIs** 图标，没看见就翻翻小箭头。勾选想见的角色，试试「专属动作秀」。
+2. 点 Windows 通知区域的 **AIs** 图标，没看见就翻翻小箭头。勾选想见的角色。
 3. **左键点任务栏右边的小装饰品**，把手套、锤子或食物拖到角色身上，松在空处就取消。
 
-> 从 v0.3.2 升级的话，喂食改到左键打开的道具栏里了。[看看 v0.4.0 的变化](update.md) · [从源码构建](#从源码构建)
+> **v0.4.1**　接入 Zhongshu 后，右键点桌宠就能查余量。[查看支持的来源](#谁在忙谁在摸鱼) · [升级说明](update.md)
+
+### 从托盘检查更新
+
+从 v0.4.1 起，点托盘菜单里的 **检查更新…**，AIs 才会去 GitHub 查看最新正式版。发现新版时，先看版本号和更新说明，再决定要不要升级。
+
+确认后，AIs 会下载 Windows x64 压缩包，核对 SHA-256 校验值，备份旧程序，再替换 `AIs.exe` 并重启。设置会保留，旧版就在同一目录的 `AIs-v版本号.previous.exe` 里。
+
+还在用 v0.4.0？这次需要[手动升级](update.md)，以后就能从托盘更新了。
 
 ## 认识六只桌宠
 
@@ -38,18 +46,18 @@
   <sub>开工回右侧工位，休息时各有各的爱好。</sub>
 </p>
 
-| 角色 | 对应应用 | 最拿手的事 |
-| --- | --- | --- |
-| ChatGPT · 小白龙 | Codex | 喷出一团火焰 |
-| Claude · Clawd | Claude Code | 捧杯喝热饮 |
-| Gemini · 哈基猫 | Antigravity | 追激光点 |
-| DeepSeek · 鲸鱼 | DSH | 喷出水柱 |
-| WorkBuddy · 小豆苗 | WorkBuddy | 照顾小植物 |
-| SaltyFish · 小咸鱼 | 独立陪伴 | 翻肚皮、吹泡泡 |
+| 桌宠 | 对应应用 |
+| --- | --- |
+| ChatGPT · 小白龙 | Codex |
+| Claude · Clawd | Claude Code |
+| Antigravity · 哈基猫 | Antigravity |
+| DeepSeek · 鲸鱼 | DSH |
+| WorkBuddy · 小豆苗 | WorkBuddy |
+| SaltyFish · 小咸鱼 | 独立陪伴 |
 
 ## 挨着一起玩
 
-站得够近，两只才可能搭上话。路过的豆苗兴许会伸出小手，咸鱼也可能只是游过去。谁想读书就多翻几页，旁边那只可以蹭读，也可以先走。
+把两只放得近一点，然后忙你的去。等你再看向任务栏，它们说不定已经玩到一块儿了。
 
 <table>
   <tr>
@@ -75,25 +83,43 @@
   <sub>小咸鱼出去串了个门，回来的时候，小豆苗刚好路过。</sub>
 </p>
 
-**还能这样玩**
-
-- **戳一下，或抛出去。** 左键点它会有回应。按住拖动再快速甩出去，它会弹跳、碰撞。轻轻放到熟睡的同伴旁边，兴许就留下一起睡了。
-- **轻轻放下。** 把一只放到同伴头上，正在走路的那只会先停稳。叠好后揉揉下面或中间那只，上面的伙伴会跟着一沉一弹。[看看 30 种叠法](docs/contacts.png)
-- **想看邻居互动。** 把两只放到隔壁，在托盘「休闲动作」里选「说悄悄话」「一起打球」或「邻居击掌」。三四只挨着还能接力跳。菜单变灰时，看看是不是隔太远或正在忙。
-- **留点安静时间。** 看书约 90～210 秒，读报约 55～125 秒。白天一觉约 2.5～6 分钟，深夜约 5～12 分钟。来活时，对应角色会提前醒。
-- **想睡成一团。** 在「午睡时间」选「独自打盹」。睡熟后再选「再来一只挨着睡」。也能指定排排睡或叠睡，附近的伙伴会陆续靠过来。
+左键点一下打招呼，按住就能抱起来。轻轻放到同伴头上，可以[叠个罗汉](docs/contacts.png)。甩手松开，它会弹出去。看书和打盹时，它们能安静好一阵子。来活了，负责的那只会先醒。
 
 ## 谁在忙，谁在摸鱼
 
-AIs 以只读方式查看 CC Switch 的代理记录，每 2 秒检查一次，分别判断各个应用的状态。近期无代理记录时，每 8 秒查一次本机会话文件的修改时间。多个角色能同时干活。
+AIs 自带本机会话检测。开工时，对应的桌宠会回到右侧工位。小鲸鱼也能感知 DSH 压缩会话文件的更新，无需解压或读取对话。点通知区域的 AIs 图标就能看具体状态。装有 CC Switch 时，AIs 也会参考本机的代理记录。
 
-**“近期活跃”** 指过去 45 秒内有动静，智能体可能在跑工具，也可能在等你确认。桌宠放下笔不代表任务完成。没有代理记录或会话文件，也能当普通桌宠养。
+### 右键看余量
 
-鼠标停在角色上约 0.8 秒，能看到当前状态。接入 CC Switch 后，信息卡还会显示最近使用的模型、延迟，以及当天请求数、异常数和输入输出 Token。统计按本机日期算，每 30 秒刷新，只算经过代理的请求。
+<p align="center">
+  <img src="docs/quota.gif" width="328" alt="像素额度条示例，5 小时额度剩余 78%，7 天额度剩余 18%，低余量一栏变红"><br>
+  <sub>仅显示进度条 · 使用模拟数据，重置时间按本机时区显示</sub>
+</p>
+
+**右键点桌宠**，数据准备好才会弹出卡片。提前移开鼠标，卡片也会留满 3 秒再淡出。鼠标停在桌宠上，卡片就一直显示。按 `Esc` 可以马上关掉。
+
+- **只想扫一眼**　打开托盘的「额度显示」，选「仅显示进度条」。想看数据来源、工作状态和今日用量，选「完整卡片」。
+- **想看最新值**　AIs 会短暂复用有效结果，可按 `Alt + 右键` 手动刷新。刷新失败时，标着「上次」的是上一次成功查询的结果。
+- **怎么看颜色**　剩余额度不超过 20% 时，进度条和数值变红。积分直接显示点数。没有总量时，条长按数值量级估算，只有归零才变红。
 
 ### 可选联动 · Zhongshu 中书省
 
-Zhongshu 接入通知接口后，WorkBuddy 开始提交或 Antigravity 确认发送时，对应角色会拆信，闲着的咸鱼会挥手。Zhongshu 收到完成结果后，接单角色会开心地跳起来。异常或未确认的结果会让对应角色露出担忧表情并冒汗，信息卡也会显示“派单结果待核查”。
+想查额度，本机得先装好 Zhongshu 的额度接口。部分查询需要联网，具体能看到什么取决于你接了哪些数据源。
+
+| 应用 | 可查看的内容 |
+| --- | --- |
+| Codex | 各时间窗口的剩余百分比和重置时间 |
+| Antigravity | Gemini 每周额度的剩余百分比和重置时间 |
+| DSH | 已绑定并授权的 DeepSeek 官方账户余额 |
+| WorkBuddy | 剩余积分，来自 CC Switch 的历史记录会单独标注 |
+
+命令行数据对应命令行登录的账号。Claude Code 暂未接入额度查询，小咸鱼不弹卡片。
+
+安装 Zhongshu 活动接口后，AIs 会随程序启动本地监听器，接收工作、等待确认等状态。今日 Token 按本机日期统计，Codex 优先取中书会话计数，其次取 CC Switch 代理记录，两者不相加。未安装中书时，本机会话检测照常工作。
+
+接入派单通知后，对应的桌宠也会在接单、完成和需要核查时给出回应。
+
+> **接入提示**　当前 Windows 版优先从 `%USERPROFILE%\.codex\skills\zhongshu\scripts` 加载中书的 `ais_snapshot.py` 和 `ais_status.py`，使用 `%LOCALAPPDATA%\CodexHarness\runtime\Scripts\python.exe` 运行。找不到对应脚本时会回退到旧版 `harness-manager` 目录。仅下载 AIs 不包含这些组件。
 
 <details>
 <summary>给其他本地调度器接入派单动画</summary>
@@ -115,19 +141,20 @@ Zhongshu 接入通知接口后，WorkBuddy 开始提交或 Antigravity 确认发
 
 **智能置顶** 默认开启。应用占满主屏或系统进入演示模式时，桌宠会退到后面并暂停动画。窗口化游戏和网页视频有时不触发避让，改成「不置顶」就行。想暂时清空桌面，选「全部隐藏」。
 
-**防遮挡模式（鼠标穿透）** 默认关闭。在托盘里勾上它，桌宠和装饰品照常显示，点击、拖选和滚轮操作都交给身后的窗口，悬浮信息卡暂时收起。想摸摸它们，再点一次托盘里的同一项就能恢复。这个开关会记住上次的选择。
+**防遮挡模式（鼠标穿透）** 默认关闭。在托盘里勾上后，桌宠和装饰品照常显示，点击、拖选和滚轮操作都交给后面的窗口，右键额度卡也会暂时停用。想摸摸它们，再点一次同一项就行。AIs 会记住上次的选择。
 
-AIs 不读会话正文，不上传数据，也不另外存请求日志。点 **全部隐藏** 会保留托盘和后台检测，点 **退出桌宠** 才会真正停掉（也可以按住 Shift 或 Ctrl 右键点角色退出）。
+AIs 的本机检测只看文件时间、写入通知和请求统计。可选的中书接口在本机提取活动事件和用量，更新状态快照。点 **全部隐藏** 会保留托盘和后台检测。要彻底退出，点 **退出桌宠**，或按住 `Shift` 或 `Ctrl` 右键点角色。
 
-- 角色选择、图层模式、活动范围和防遮挡模式存在 `HKCU\Software\FisH\AiPets` 下的 `Visible`、`LayerMode`、`Roam` 和 `ClickThrough`。删掉对应值，下次启动就恢复默认。
+- 角色选择、图层模式、活动范围、防遮挡模式和额度显示偏好存在 `HKCU\Software\FisH\AiPets` 下的 `Visible`、`LayerMode`、`Roam`、`ClickThrough` 和 `QuotaBars`。删掉对应值，下次启动就恢复默认。
 - 开机启动默认关着。手动勾选后，AIs 会在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下写入 `AiPetsWin32`。搬走或删掉程序前，记得先在托盘菜单里取消勾选。
 
 ## 从源码构建
 
-使用 Windows x64、Rust MSVC 工具链、Visual Studio C++ 构建工具和 Windows SDK。程序通过 Win32 绘制透明窗口，无第三方 Cargo 依赖。
+使用 Windows x64、Rust MSVC 工具链、Visual Studio C++ 构建工具和 Windows SDK。程序通过 Win32 绘制透明窗口，使用 `serde_json` 解析中书状态。首次构建需准备 Cargo 依赖，已有缓存时可跳过 `cargo fetch`。
 
 ```powershell
 cd win-pet
+cargo fetch --locked
 cargo test --locked --offline
 cargo build --release --locked --offline
 ```
@@ -140,12 +167,12 @@ cargo build --release --locked --offline
 | 想改的部分 | 入口 |
 | --- | --- |
 | 什么时候想出去玩、会玩多久 | [日常行为](win-pet/src/world/behavior.rs) |
-| 找谁玩、谁可以中途离开 | [邻居互动](win-pet/src/world/social.rs) |
-| 谁先睡、底下少了一只怎么办 | [独立睡眠](win-pet/src/world/sleep.rs) · [托盘指定的睡姿](win-pet/src/world/sleep/planner.rs) |
+| 找谁玩、谁可以中途离开 | [邻居互动](win-pet/src/world/social.rs) · [串门](win-pet/src/world/visits.rs) |
+| 谁先睡、底下少了一只怎么办 | [独立睡眠](win-pet/src/world/sleep.rs) · [睡眠动作](win-pet/src/world/sleep/dream.rs) |
 | 点击、投喂、抚摸和投掷 | [道具拖拽](win-pet/src/props.rs) · [反应](win-pet/src/world/gestures.rs) · [物理](win-pet/src/world/physics.rs) |
 | 叠放与鼠标穿透 | [轮廓接触](win-pet/src/world/contact.rs) · [防遮挡模式](win-pet/src/passthrough.rs) |
-| 姿势、图层和像素素材 | [渲染](win-pet/src/world/render.rs) · [日常动作](win-pet/src/leisure.rs) · [食物与锤子](win-pet/src/leisure/goodies.rs) · [压扁与回弹](win-pet/src/leisure/impact.rs) · [小手套](win-pet/src/leisure/pat.rs) |
-| 桌宠与智能体的联系 | [本地检测](win-pet/src/detector.rs) · [托盘](win-pet/src/tray.rs) · [信息卡](win-pet/src/card.rs) |
+| 姿势、图层和像素素材 | [渲染](win-pet/src/world/render.rs) · [日常动作](win-pet/src/leisure.rs) · [小爱好](win-pet/src/leisure/hobbies.rs) · [食物与锤子](win-pet/src/leisure/goodies.rs) · [压扁与回弹](win-pet/src/leisure/impact.rs) · [小手套](win-pet/src/leisure/pat.rs) |
+| 桌宠与智能体的联系 | [本地检测](win-pet/src/detector.rs) · [托盘](win-pet/src/tray.rs) · [状态桥接](win-pet/src/status.rs) · [额度卡](win-pet/src/quota.rs) |
 
 </details>
 
@@ -155,7 +182,7 @@ cargo build --release --locked --offline
 
 - **早期原型**　FisH 在 **Antigravity** 里配合 **Gemini Helium** 试过网页、Tauri 和原生 Windows 三种做法。
 - **后续开发**　由 **OpenAI Codex** 协助推进性能对比、Rust / Win32 调优、豆苗和咸鱼的像素绘制，以及托盘交互、信息卡、派单动画、测试和发布。
-- **文档**　这版 README 由 Antigravity 中的 Gemini Helium 协助润色，Codex 核对操作说明和技术细节。
+- **文档**　README 由 Antigravity 中的 Gemini Helium 协助润色，Codex 核对操作说明和技术细节。
 
 图标由 FisH 使用 Gemini 生成。托盘菜单中的「关于 AIs 与开源许可」也提供项目和上游信息。
 

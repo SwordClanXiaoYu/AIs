@@ -875,7 +875,11 @@ pub fn build_clip_layers(
     }
 
     let mut back_prop = resolve_layer(species, "prop", s.back_prop);
-    let shadow = resolve_layer(species, "shadow", s.shadow);
+    let shadow = if opts.no_shadow && pose_key == "sleep" {
+        None
+    } else {
+        resolve_layer(species, "shadow", s.shadow)
+    };
     let legs = resolve_layer(species, "legs", s.legs);
     let body = resolve_layer(species, "body", s.body);
     let mouth = resolve_layer(species, "mouth", s.mouth);
@@ -1407,7 +1411,9 @@ pub fn render_mascot_buffer(
     let mut rigid_ls = Vec::new();
     for l in layers {
         if l.grounded {
-            grounded.push(l.clone());
+            // A floor shadow belongs to the last visible row of the work area.
+            let overhang = (l.oy + l.h as i32 - 10).max(0);
+            grounded.push(l.shifted(0, -overhang));
         } else if l.rigid {
             rigid_ls.push(l.clone());
         } else {

@@ -98,7 +98,18 @@ fn read_col_str(api: &SqliteApi, stmt: *mut c_void, col: c_int) -> String {
     }
 }
 
-fn find_latest_jsonl(dir: &Path, max_depth: usize) -> Option<(PathBuf, SystemTime)> {
+// DSH keeps both *.jsonl.zstd and *.v4.jsonl.zstd. Read timestamps only.
+fn session_file(path: &Path, dsh: bool) -> bool {
+    let ext = |p: &Path, s: &str| p.extension().is_some_and(|e| e == s);
+    ext(path, "jsonl")
+        || (dsh
+            && ext(path, "zstd")
+            && path
+                .file_stem()
+                .is_some_and(|stem| ext(Path::new(stem), "jsonl")))
+}
+
+fn find_latest_jsonl(dir: &Path, max_depth: usize, dsh: bool) -> Option<(PathBuf, SystemTime)> {
     if max_depth == 0 {
         return None;
     }
@@ -114,12 +125,12 @@ fn find_latest_jsonl(dir: &Path, max_depth: usize) -> Option<(PathBuf, SystemTim
             continue;
         }
         if kind.is_dir() {
-            if let Some(sub) = find_latest_jsonl(&p, max_depth - 1) {
+            if let Some(sub) = find_latest_jsonl(&p, max_depth - 1, dsh) {
                 if best.as_ref().map(|b| sub.1 > b.1).unwrap_or(true) {
                     best = Some(sub);
                 }
             }
-        } else if p.extension().and_then(|s| s.to_str()) == Some("jsonl") {
+        } else if session_file(&p, dsh) {
             if let Ok(meta) = entry.metadata() {
                 if let Ok(mtime) = meta.modified() {
                     if best.as_ref().map(|b| mtime > b.1).unwrap_or(true) {
@@ -138,6 +149,7 @@ pub enum Activity {
     #[default]
     Idle,
     Recent,
+    Waiting,
     Error,
 }
 #[derive(Clone, Copy, Default, Debug)]
@@ -149,11 +161,14 @@ pub struct Stats {
     pub output: i64,
     pub errors: i64,
     pub valid: bool,
+    pub direct: bool,
 }
 #[derive(Clone, Copy, Default, Debug)]
 pub struct AiSnapshot {
     pub status: [Activity; 6],
     pub connected: bool,
+    pub working: [bool; 6],
+    pub activity_at: [u64; 6],
     pub stats: [Stats; 5],
     pub latest: usize,
     pub intense: [bool; 6],
@@ -229,11 +244,16 @@ fn read_cc(
         }
         if refresh {
             // Let SQLite apply the local day boundary, including DST.
-            let sql=CString::new("SELECT app_type,count(*),sum(input_tokens),sum(output_tokens),sum(CASE WHEN status_code>=400 OR length(error_message)>0 THEN 1 ELSE 0 END) FROM proxy_request_logs WHERE created_at>=strftime('%s','now','localtime','start of day','utc') GROUP BY app_type").unwrap();
             let mut st = null_mut();
             let mut totals = [(0, 0, 0, 0); 5];
             let mut valid = false;
-            if (api.prepare_v2)(db, sql.as_ptr(), -1, &mut st, null_mut()) == 0 && !st.is_null() {
+            // Older CC Switch databases predate cache semantics.
+            for query in [include_str!("tokens.sql"),"SELECT app_type,count(*),sum(input_tokens),sum(output_tokens),sum(CASE WHEN status_code>=400 OR length(error_message)>0 THEN 1 ELSE 0 END) FROM proxy_request_logs WHERE created_at>=strftime('%s','now','localtime','start of day','utc') GROUP BY app_type"] {
+                let sql=CString::new(query).unwrap();
+                if (api.prepare_v2)(db,sql.as_ptr(),-1,&mut st,null_mut())==0 && !st.is_null(){break}
+                if !st.is_null(){(api.finalize)(st);st=null_mut();}
+            }
+            if !st.is_null() {
                 loop {
                     match (api.step)(st) {
                         SQLITE_ROW => {
@@ -263,18 +283,82 @@ fn read_cc(
         ok.then_some(events)
     }
 }
+// Native metadata notifications catch writes to long-lived open session
+// files even when directory enumeration still reports an old timestamp.
+#[link(name = "kernel32")]
+extern "system" {
+    fn FindFirstChangeNotificationW(path: *const u16, tree: i32, filter: u32) -> isize;
+    fn FindNextChangeNotification(handle: isize) -> i32;
+    fn FindCloseChangeNotification(handle: isize) -> i32;
+    fn WaitForSingleObject(handle: isize, ms: u32) -> u32;
+}
+pub(crate) struct SessionWatch(isize);
+impl SessionWatch {
+    fn open(path: &Path) -> Option<Self> {
+        Self::new(path, 1, 0x18)
+    }
+    pub(crate) fn signals(path: &Path) -> Option<Self> {
+        Self::new(path, 0, 0x11)
+    }
+    fn new(path: &Path, tree: i32, filter: u32) -> Option<Self> {
+        use std::os::windows::ffi::OsStrExt;
+        let name: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+        let handle = unsafe { FindFirstChangeNotificationW(name.as_ptr(), tree, filter) };
+        (handle != -1 && handle != 0).then(|| Self(handle))
+    }
+    fn changed(&self) -> Option<bool> {
+        self.wait(0)
+    }
+    pub(crate) fn wait(&self, ms: u32) -> Option<bool> {
+        unsafe {
+            match WaitForSingleObject(self.0, ms) {
+                0 if FindNextChangeNotification(self.0) != 0 => Some(true),
+                258 => Some(false),
+                _ => None,
+            }
+        }
+    }
+}
+impl Drop for SessionWatch {
+    fn drop(&mut self) {
+        unsafe {
+            FindCloseChangeNotification(self.0);
+        }
+    }
+}
+
+fn local_activity(i: usize, age: u64, error: bool) -> Activity {
+    if i == 2 && !error && age <= 120 {
+        Activity::Recent
+    } else {
+        classify(age, error)
+    }
+}
+
 pub struct Detector {
     home: PathBuf,
     sqlite: Option<SqliteApi>,
     local: [u64; 5],
     next_scan: u64,
+    sessions: PathBuf,
+    watch: Option<SessionWatch>,
+    dsh_watch: Option<SessionWatch>,
     stats: [Stats; 5],
     next_stats: u64,
 }
 impl Detector {
     pub fn new() -> Self {
+        let home = PathBuf::from(env::var_os("USERPROFILE").unwrap_or_default());
+        let sessions = env::var_os("CODEX_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".codex"))
+            .join("sessions");
         Self {
-            home: PathBuf::from(env::var_os("USERPROFILE").unwrap_or_default()),
+            home,
+            sessions,
+            watch: None,
+            dsh_watch: None,
             sqlite: SqliteApi::load(),
             local: [0; 5],
             next_scan: 0,
@@ -296,12 +380,32 @@ impl Detector {
             )
         });
         if cc.is_some() && now >= self.next_stats {
-            self.next_stats = now + 30;
+            self.next_stats = now + 8;
         }
         let mut snap = AiSnapshot {
             connected: cc.is_some(),
             stats: self.stats,
             ..Default::default()
+        };
+        if self.watch.is_none() && now >= self.next_scan {
+            self.watch = SessionWatch::open(&self.sessions);
+        }
+        match self.watch.as_ref().and_then(SessionWatch::changed) {
+            Some(true) => self.local[2] = now,
+            Some(false) => {}
+            None => self.watch = None,
+        }
+        let dsh_dir = self.home.join(".dsh/sessions");
+        if self.dsh_watch.is_none() && now >= self.next_scan {
+            // Name changes also catch atomic replacement of a compressed session.
+            self.dsh_watch = SessionWatch::new(&dsh_dir, 1, 0x19);
+        }
+        let dsh_changed = match self.dsh_watch.as_ref().and_then(SessionWatch::changed) {
+            Some(changed) => changed,
+            None => {
+                self.dsh_watch = None;
+                false
+            }
         };
         let mut newest = 0;
         for (i, dir) in [
@@ -315,17 +419,29 @@ impl Detector {
         .enumerate()
         {
             let (ts, err, strong) = cc.unwrap_or_default()[i];
-            if now >= self.next_scan && now.saturating_sub(ts) > ACTIVE_WINDOW_SECS {
-                self.local[i] = find_latest_jsonl(&self.home.join(dir), 5)
+            if (now >= self.next_scan || i == 3 && dsh_changed)
+                && now.saturating_sub(ts) > ACTIVE_WINDOW_SECS
+            {
+                let path = if i == 2 {
+                    self.sessions.clone()
+                } else {
+                    self.home.join(dir)
+                };
+                let modified = find_latest_jsonl(&path, 5, i == 3)
                     .and_then(|(_, t)| t.duration_since(UNIX_EPOCH).ok())
                     .unwrap_or_default()
                     .as_secs();
+                if modified <= now + 5 {
+                    self.local[i] = self.local[i].max(modified);
+                }
             }
             let time = ts.max(self.local[i]);
             if time == 0 || time > now + 5 {
                 continue;
             }
-            snap.status[i] = classify(now.saturating_sub(time), err && ts >= self.local[i]);
+            snap.activity_at[i] = time;
+            snap.status[i] =
+                local_activity(i, now.saturating_sub(time), err && ts >= self.local[i]);
             snap.intense[i] = strong && ts >= self.local[i];
             if time > newest {
                 newest = time;
@@ -354,4 +470,77 @@ mod tests {
         assert!(snap.connected);
         assert!(snap.stats.iter().all(|s| s.valid));
     }
+}
+
+#[test]
+fn standalone_codex_notices_session_growth() {
+    use std::io::Write;
+    let root = env::temp_dir().join(format!("ais-session-test-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let file = root.join("sample.jsonl");
+    let mut writer = fs::File::create(&file).unwrap();
+    let mut detector = Detector::new();
+    detector.sqlite = None;
+    detector.home = root.clone();
+    detector.sessions = root.clone();
+    detector.poll();
+    detector.local[2] = 0;
+    writer.write_all(b"{}\n").unwrap();
+    writer.sync_all().unwrap();
+    let mut seen = false;
+    for _ in 0..20 {
+        if detector.poll().status[2] == Activity::Recent {
+            seen = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    drop(writer);
+    drop(detector);
+    fs::remove_file(file).unwrap();
+    fs::remove_dir(root).unwrap();
+    assert!(seen);
+    assert_eq!(local_activity(2, 80, false), Activity::Recent);
+    assert_eq!(local_activity(2, 121, false), Activity::Idle);
+}
+
+#[test]
+fn standalone_dsh_sees_compressed_sessions() {
+    assert!(session_file(Path::new("sample.jsonl.zstd"), true));
+    assert!(session_file(Path::new("sample.v4.jsonl.zstd"), true));
+    assert!(!session_file(Path::new("cache.zstd"), true));
+    assert!(!session_file(Path::new("sample.jsonl.zstd"), false));
+    let home = env::temp_dir().join(format!(
+        "ais-dsh-test-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let dir = home.join(".dsh/sessions/example/session");
+    fs::create_dir_all(&dir).unwrap();
+    let mut d = Detector::new();
+    d.sqlite = None;
+    d.home = home.clone();
+    d.sessions = home.join(".codex/sessions");
+    let other = dir.join("other.zstd");
+    fs::write(&other, b"irrelevant").unwrap();
+    assert_eq!(d.poll().status[3], Activity::Idle);
+    let f = dir.join("sample.v4.jsonl.zstd");
+    fs::write(&f, b"metadata only").unwrap();
+    let noticed = (0..20).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        d.poll().status[3] == Activity::Recent
+    });
+    let fresh = d.poll();
+    drop(d);
+    fs::remove_file(f).unwrap();
+    fs::remove_file(other).unwrap();
+    for path in dir.ancestors().take(5) {
+        fs::remove_dir(path).unwrap();
+    }
+    assert!(noticed);
+    assert_eq!(fresh.latest, 3);
+    assert_eq!(fresh.status[2], Activity::Idle);
 }

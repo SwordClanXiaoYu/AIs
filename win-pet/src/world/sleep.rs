@@ -7,7 +7,7 @@ use std::f32::consts::PI;
 
 // Distances are in mascot grid cells, independent of Windows DPI.
 const ROW: f32 = 6.5;
-const GAP: f32 = 13.;
+const GAP: f32 = 14.;
 const LEAN: f32 = 14.;
 const MAX_ROW: u8 = 2;
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,9 +40,14 @@ pub(super) struct Nap {
     motion: Motion,
     wake: f64,
     phase: f32,
+    dream: dream::Dream,
     cuddle: bool,
 }
 impl Nap {
+    pub(super) fn floor_reservation(self) -> Option<f32> {
+        (self.bed.row == 0).then_some(self.bed.x)
+    }
+
     fn progress(self, now: f64) -> f32 {
         ((now - self.start) / self.travel).clamp(0., 1.) as f32
     }
@@ -66,17 +71,8 @@ impl Nap {
     pub(super) fn pose(self, now: f64) -> (&'static str, i32, i32, i32) {
         let t = self.progress(now);
         if self.resting(now) {
-            let bump = self.motion == Motion::Settle && (0.66..0.88).contains(&t);
-            return (
-                "sleep",
-                if bump { 1 } else { 0 },
-                if bump || self.bed.row == 0 && self.cuddle {
-                    -1
-                } else {
-                    0
-                },
-                0,
-            );
+            // The atlas already tucks the paws and closes the eyes.
+            return ("sleep", 0, 0, 0);
         }
         if self.motion == Motion::Leave {
             return (if t < 0.22 { "stretch" } else { "walk" }, 0, 0, 0);
@@ -129,7 +125,7 @@ impl Nap {
                 self.from_y * (1. - f * f) - self.from_y.abs().min(2. * px) * (PI * f).sin()
             }
         };
-        let breath = if self.resting(now) {
+        let breath = if self.resting(now) && !self.cuddle {
             let wave = ((now % 60000.) as f32 * PI / 1500. + self.phase).sin();
             ((wave + 1.) * 0.32 * px).round()
         } else {
@@ -139,53 +135,18 @@ impl Nap {
     }
 }
 
+mod dream;
+#[cfg(test)]
 mod planner;
 #[derive(Clone, Copy, PartialEq)]
 enum Visit {
     Passing,
     GentleDrop,
+    #[cfg(test)]
     Invited,
 }
 
 impl World {
-    // Work takes the nearest unoccupied desk. Leave an existing nap alone,
-    // even when it happens to be right at the worker's original home.
-    pub(super) fn free_desk(&self, id: usize) -> f32 {
-        if self.snapshot.status[self.mascots[id].species as usize] != Activity::Recent {
-            return self.home_cx_for(id);
-        }
-        let mut reserved = [0f32; 6];
-        let mut count = 0;
-        let gap = 17. * self.px as f32;
-        for i in 0..=id {
-            if self.snapshot.status[self.mascots[i].species as usize] != Activity::Recent {
-                continue;
-            }
-            let desired = self.home_cx_for(i);
-            let free = |x: f32| {
-                reserved[..count].iter().all(|p| (p - x).abs() >= gap)
-                    && self.mascots.iter().all(|m| {
-                        self.bed(m.id)
-                            .is_none_or(|b| b.row != 0 || (b.x - x).abs() >= gap)
-                    })
-            };
-            let mut x = desired;
-            if !free(x) {
-                x = (0..12)
-                    .map(|k| self.home_cx_for(k))
-                    .filter(|&p| p >= self.roam_edge() && free(p))
-                    .min_by(|a, b| (a - desired).abs().total_cmp(&(b - desired).abs()))
-                    .unwrap_or(desired);
-            }
-            if i == id {
-                return x;
-            }
-            reserved[count] = x;
-            count += 1;
-        }
-        self.home_cx_for(id)
-    }
-
     pub fn sleeping(&self, id: usize) -> bool {
         self.mascots[id].nap.is_some_and(|n| n.resting(self.now_ms))
     }
@@ -205,6 +166,9 @@ impl World {
     }
     pub(super) fn rest_symbol(&self, id: usize) -> Option<&'static str> {
         let n = self.mascots[id].nap?;
+        if let Some(symbol) = n.dream.symbol(self.now_ms) {
+            return (!self.sleeper_above(id)).then_some(symbol);
+        }
         if !n.resting(self.now_ms) {
             return (n.motion == Motion::Approach
                 && n.cuddle
@@ -255,7 +219,7 @@ impl World {
     fn clear_for(&self, id: usize, b: Bed, avoid_awake: bool) -> bool {
         let px = self.px as f32;
         let min_x = self.roam_edge();
-        let max_x = (self.work_w as f32 - 108. * self.scale()).max(min_x);
+        let max_x = self.roam_right();
         b.x >= min_x - 0.01
             && b.x <= max_x + 0.01
             && self.mascots.iter().all(|m| {
@@ -268,15 +232,17 @@ impl World {
                 if !avoid_awake || b.row != 0 || m.dragging || m.ballistic {
                     return true;
                 }
-                let x = m.nap.map_or(m.cx, |n| n.bed.x);
-                (x - b.x).abs() >= px * 16.
+                let x = m
+                    .nap
+                    .map_or(m.return_target_cx.unwrap_or(m.cx), |n| n.bed.x);
+                (x - b.x).abs() >= px * super::spacing::MIN_SPACE - 0.1
             })
     }
     // A walker can be passing through a friend or just outside the roam
     // boundary when it gets sleepy. Try the closest free spot on either side.
     fn floor_spot(&self, id: usize, x: f32, avoid_awake: bool) -> Option<Bed> {
         let lo = self.roam_edge();
-        let hi = (self.work_w as f32 - 108. * self.scale()).max(lo);
+        let hi = self.roam_right();
         let preferred = Bed::floor(x.clamp(lo, hi));
         if self.clear_for(id, preferred, avoid_awake) {
             return Some(preferred);
@@ -286,8 +252,14 @@ impl World {
             .filter(|m| m.id != id)
             .flat_map(|m| {
                 let bed = self.bed(m.id);
-                let pos = m.nap.map_or(m.cx, |n| n.bed.x);
-                let gap = if bed.is_some() { GAP } else { 16.1 } * self.px as f32;
+                let pos = m
+                    .nap
+                    .map_or(m.return_target_cx.unwrap_or(m.cx), |n| n.bed.x);
+                let gap = if bed.is_some() {
+                    GAP
+                } else {
+                    super::spacing::MIN_SPACE
+                } * self.px as f32;
                 [Bed::floor(pos - gap), Bed::floor(pos + gap)]
             })
             .filter(|&b| self.clear_for(id, b, avoid_awake))
@@ -403,6 +375,7 @@ impl World {
         self.settle_after_removal();
     }
     pub(super) fn move_sleepers(&mut self) {
+        self.update_dreams();
         let now = self.now_ms;
         let px = self.px as f32;
         for id in 0..self.mascots.len() {
@@ -435,6 +408,54 @@ impl World {
             }
         }
     }
+    pub(super) fn chest_lift(&self, id: usize) -> i32 {
+        let Some(n) = self.mascots[id]
+            .nap
+            .filter(|n| n.cuddle && n.settled(self.now_ms))
+        else {
+            return 0;
+        };
+        let wave = ((self.now_ms % 60000.) as f32 * PI / 1500. + n.phase).sin();
+        ((1. + wave) * 0.22 * self.px as f32).round() as i32
+    }
+
+    // Only apply pressure after contact. Keep the bed and support graph fixed.
+    pub(super) fn cuddle(&self, id: usize) -> (i32, i32) {
+        let now = self.now_ms;
+        let Some(me) = self.mascots[id].nap.filter(|n| n.settled(now)) else {
+            return (0, 0);
+        };
+        let mut dir = 0.;
+        let mut sides = 0;
+        let mut contact = me.start + me.travel;
+        for m in &self.mascots {
+            let Some(n) = m.nap.filter(|n| n.settled(now)) else {
+                continue;
+            };
+            let dx = (n.bed.x - me.bed.x) / self.px as f32;
+            if m.id != id && n.bed.row == me.bed.row && dx.abs() <= LEAN + 1.5 {
+                dir += dx.signum();
+                sides += 1;
+                contact = contact.max(n.start + n.travel);
+            }
+        }
+        let loaded = self.sleeper_above(id);
+        if sides == 0 && !loaded {
+            return (0, 0);
+        }
+        // Tuck in over a slow exhale. Quantize once in screen pixels so the
+        // sleeping sprite stays cached between small changes in posture.
+        let age = (now - contact) as f32;
+        let u = (age / 950.).min(1.);
+        let ease = u * u * (3. - 2. * u);
+        let breath = ((now % 60000.) as f32 * PI / 1500. + me.phase).sin();
+        let px = self.px as f32;
+        let tuck = if loaded || sides > 1 { 0.8 } else { 0.6 };
+        let curl = (ease * px * (tuck - 0.14 * breath)).round() as i32;
+        let lean = (dir * ease * px * 0.75).round() as i32;
+        (curl, lean)
+    }
+
     pub(super) fn sleeper_above(&self, id: usize) -> bool {
         let Some(bed) = self.bed(id) else {
             return false;
@@ -450,7 +471,7 @@ impl World {
 
     /// Row spacing is a planning hint. Breathing, crouching and short
     /// silhouettes can leave daylight underneath an otherwise supported bed.
-    /// Correct only floating sleepers, bottom to top, never the arrival path.
+    /// Let the upper body nestle between both supports, keeping the sprout free.
     pub(super) fn align_sleepers(&mut self) {
         for row in 1..=MAX_ROW {
             for id in 0..self.mascots.len() {
@@ -533,6 +554,7 @@ impl World {
             travel: duration,
             wake,
             phase,
+            dream: dream::Dream::new(start + duration + self.rng.range(24000., 65000.) as f64),
             cuddle,
         });
     }
@@ -573,6 +595,7 @@ impl World {
             let limit = match visit {
                 Visit::Passing => 23.,
                 Visit::GentleDrop => 24.,
+                #[cfg(test)]
                 Visit::Invited => 34.,
             };
             if d > limit {
@@ -607,6 +630,7 @@ impl World {
                 if visit == Visit::Passing && (dx > 7.5 || n.wake < self.now_ms + 16000.) {
                     continue;
                 }
+                #[cfg(test)]
                 if visit == Visit::Invited && dx > 20. {
                     continue;
                 }
@@ -699,6 +723,7 @@ impl World {
         true
     }
 
+    #[cfg(test)]
     fn joining_candidate(&self, manual: bool) -> Option<(usize, Bed)> {
         (0..self.mascots.len())
             .filter(|&id| self.mascots[id].nap.is_none() && self.ready_for_bed(id, manual))
@@ -710,6 +735,7 @@ impl World {
             .map(|(id, bed, _)| (id, bed))
     }
 
+    #[cfg(test)]
     pub fn can_join_nap(&self) -> bool {
         !self.moving_to_bed() && self.joining_candidate(true).is_some()
     }
